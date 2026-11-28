@@ -2210,7 +2210,7 @@ impl Render for Workspace {
             .map(|t| t.pane.clone());
         let primary = self.editor_group(main_index, main_pane, false, cx);
         let center = if self.showing_folder_list() {
-            self.folder_file_list(cx)
+            self.folder_file_list(_window, cx)
         } else if let Some(split) = &self.views.split {
             let secondary = self.editor_group(
                 self.tabs.iter().position(|t| t.id == split.source),

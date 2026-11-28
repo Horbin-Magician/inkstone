@@ -3,6 +3,7 @@ use super::*;
 use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
+    table::{Column, DataTable, TableDelegate, TableState},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,6 +14,7 @@ pub(super) struct Metadata {
     rows: BTreeMap<PathBuf, BTreeMap<String, String>>,
     keys: BTreeSet<String>,
     task: Option<Task<()>>,
+    table: Option<Entity<TableState<FolderTable>>>,
 }
 
 fn display_value(value: serde_json::Value) -> String {
@@ -107,20 +109,114 @@ fn width(key: &str) -> f32 {
     }
 }
 
-#[derive(Clone)]
-struct DraggedColumn(String);
+struct FolderTable {
+    workspace: WeakEntity<Workspace>,
+    folder: PathBuf,
+    columns: Vec<String>,
+}
 
-impl Render for DraggedColumn {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl FolderTable {
+    fn files<'a>(&self, workspace: &'a Workspace) -> &'a [PathBuf] {
+        workspace
+            .ui
+            .folder_files
+            .as_ref()
+            .and_then(|folders| folders.get(&self.folder))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+}
+
+impl TableDelegate for FolderTable {
+    fn rows_count(&self, cx: &App) -> usize {
+        self.workspace
+            .upgrade()
+            .map_or(0, |w| self.files(w.read(cx)).len())
+    }
+
+    fn columns_count(&self, _: &App) -> usize {
+        self.columns.len()
+    }
+
+    fn column(&self, col: usize, _: &App) -> Column {
+        let key = &self.columns[col];
+        Column::new(key.clone(), label(key).to_owned()).width(px(width(key)))
+    }
+
+    fn render_empty(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
         div()
-            .px_2()
-            .bg(gpui_component::Theme::global(cx).popover)
-            .child(label(&self.0).to_owned())
+            .text_color(gpui_component::Theme::global(cx).muted_foreground)
+            .child("此文件夹中没有文件")
+    }
+
+    fn render_td(
+        &mut self,
+        row: usize,
+        col: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let key = &self.columns[col];
+        let value = self.workspace.upgrade().and_then(|w| {
+            let w = w.read(cx);
+            let path = self.files(w).get(row)?;
+            if key.is_empty() {
+                Some(path.file_name()?.to_string_lossy().into_owned())
+            } else {
+                w.folder_metadata.rows.get(path)?.get(key).cloned()
+            }
+        });
+        div().truncate().child(value.unwrap_or_default())
+    }
+
+    fn render_tr(
+        &mut self,
+        row: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        let workspace = self.workspace.clone();
+        let path = workspace
+            .upgrade()
+            .and_then(|w| self.files(w.read(cx)).get(row).cloned());
+        div()
+            .id(("folder-file", row))
+            .debug_selector(move || format!("folder-file-{row}").into())
+            .when_some(path, |tr, path| {
+                tr.cursor_pointer().on_click(move |_, window, cx| {
+                    let _ =
+                        workspace.update(cx, |w, cx| w.open_tree_file(path.clone(), window, cx));
+                })
+            })
+    }
+
+    fn move_column(
+        &mut self,
+        from: usize,
+        to: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        let key = self.columns.remove(from);
+        self.columns.insert(to, key);
+        let _ = self.workspace.update(cx, |w, cx| {
+            w.ui.prefs.folder_columns.clone_from(&self.columns);
+            w.persist_workspace(cx);
+            cx.notify();
+        });
     }
 }
 
 impl Workspace {
-    pub(super) fn folder_file_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn folder_file_list(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let folder = self.ui.tree_active.clone().unwrap_or_default();
         let files = self
             .ui
@@ -129,7 +225,6 @@ impl Workspace {
             .and_then(|folders| folders.get(&folder))
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let count = files.len();
         if (self.folder_metadata.folder.as_ref() != Some(&folder)
             || !self
                 .folder_metadata
@@ -146,7 +241,6 @@ impl Workspace {
         } else {
             folder.display().to_string()
         };
-        let colors = crate::theme::palette(self.ui.prefs.light);
         let chooser = Button::new("folder-columns")
             .ghost()
             .label("显示列")
@@ -195,108 +289,26 @@ impl Workspace {
                     menu
                 }
             });
-        let header = div()
-            .flex()
-            .flex_shrink_0()
-            .border_b_1()
-            .border_color(colors.border)
-            .children(columns.iter().enumerate().map(|(i, key)| {
-                let target = key.clone();
-                div()
-                    .id(("folder-column", i))
-                    .debug_selector(move || format!("folder-column-{i}").into())
-                    .w(px(width(key)))
-                    .flex_shrink_0()
-                    .px_2()
-                    .py_1()
-                    .truncate()
-                    .cursor_grab()
-                    .child(label(key).to_owned())
-                    .on_drag(DraggedColumn(key.clone()), |drag, _, _, cx| {
-                        cx.new(|_| drag.clone())
-                    })
-                    .drag_over::<DraggedColumn>(move |s, _, _, _| s.bg(colors.hover))
-                    .on_drop(cx.listener(move |this, drag: &DraggedColumn, _, cx| {
-                        let columns = &mut this.ui.prefs.folder_columns;
-                        if let (Some(from), Some(to)) = (
-                            columns.iter().position(|k| k == &drag.0),
-                            columns.iter().position(|k| k == &target),
-                        ) && from != to
-                        {
-                            let key = columns.remove(from);
-                            columns.insert(to, key);
-                            this.persist_workspace(cx);
-                            cx.notify();
-                        }
-                    }))
-            }));
-        let table_width: f32 = columns.iter().map(|k| width(k)).sum();
-        let rows = uniform_list(
-            SharedString::from(format!("folder-files-{}", folder.display())),
-            count,
-            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                let files = this
-                    .ui
-                    .folder_files
-                    .as_ref()
-                    .and_then(|folders| folders.get(&folder));
-                range
-                    .filter_map(|i| {
-                        let path = files?.get(i)?.clone();
-                        let properties = this.folder_metadata.rows.get(&path);
-                        let cells = this.ui.prefs.folder_columns.iter().map(|key| {
-                            let value = if key.is_empty() {
-                                path.file_name()
-                                    .unwrap_or_default()
-                                    .to_string_lossy()
-                                    .into_owned()
-                            } else {
-                                properties
-                                    .and_then(|row| row.get(key))
-                                    .cloned()
-                                    .unwrap_or_default()
-                            };
-                            div()
-                                .w(px(width(key)))
-                                .flex_shrink_0()
-                                .px_2()
-                                .truncate()
-                                .child(value)
-                        });
-                        Some(
-                            div()
-                                .id(("folder-file", i))
-                                .debug_selector(move || format!("folder-file-{i}").into())
-                                .flex()
-                                .items_center()
-                                .h(px(32.))
-                                .rounded_md()
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(colors.hover))
-                                .children(cells)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_tree_file(path.clone(), window, cx)
-                                })),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        );
-        let table = div()
-            .id("folder-table-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_x_scroll()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .h_full()
-                    .w_full()
-                    .min_w(px(table_width))
-                    .child(header)
-                    .child(rows.flex_1().min_h_0()),
-            );
+        let workspace = cx.weak_entity();
+        let state = self.folder_metadata.table.get_or_insert_with(|| {
+            let delegate = FolderTable {
+                workspace,
+                folder,
+                columns: columns.clone(),
+            };
+            cx.new(|cx| {
+                TableState::new(delegate, window, cx)
+                    .row_selectable(false)
+                    .col_selectable(false)
+            })
+        });
+        if state.read(cx).delegate().columns != *columns {
+            state.update(cx, |state, cx| {
+                state.delegate_mut().columns.clone_from(columns);
+                state.refresh(cx);
+            });
+        }
+        let table = DataTable::new(state);
         div()
             .flex()
             .flex_col()
@@ -317,14 +329,7 @@ impl Workspace {
                     )
                     .child(chooser),
             )
-            .child(if count == 0 {
-                div()
-                    .text_color(colors.muted)
-                    .child("此文件夹中没有文件")
-                    .into_any_element()
-            } else {
-                table.into_any_element()
-            })
+            .child(div().flex_1().min_h_0().child(table))
             .into_any_element()
     }
 }
@@ -377,8 +382,19 @@ mod tests {
             .unwrap();
 
         visual.update(|window, cx| window.draw(cx).clear(cx));
-        let from = visual.debug_bounds("folder-column-1").unwrap().center();
-        let to = visual.debug_bounds("folder-column-0").unwrap().center();
+        let [first, second] = visual.update(|window, _| {
+            let nodes = gpui_base::test_support::snapshots(window);
+            [0usize, 1].map(|col| {
+                let id = ElementId::from(("col-header", col));
+                nodes
+                    .iter()
+                    .find(|n| n.path().last() == Some(&id))
+                    .unwrap()
+                    .bounds()
+            })
+        });
+        let from = second.center();
+        let to = point(first.left() + px(12.), first.center().y);
         visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(
             from + point(px(8.), px(0.)),
@@ -398,6 +414,16 @@ mod tests {
         click("folder-columns", &mut visual);
         click("popup-menu-item-Integer(1)", &mut visual); // Hide filename.
         visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        handle
+            .update(&mut visual, |w, _, cx| {
+                let table = w.folder_metadata.table.as_ref().unwrap().read(cx);
+                assert_eq!(
+                    table.headers(cx),
+                    ["论文标题", "作者", "发表年份", "期刊名", "status"]
+                );
+            })
+            .unwrap();
         let saved = inkstone_core::preferences::Preferences::load(
             &root.path().join(".inkstone-workspace.json"),
         );
