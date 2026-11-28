@@ -107,6 +107,7 @@ fn bitmap(
 enum Command {
     Layout,
     Outline,
+    Viewport { pages: Range<i32>, width: i32 },
     Render(Request),
     Thumbnail(i32),
     Search(u64, String),
@@ -146,10 +147,12 @@ fn worker(
 ) {
     let document = open_pdf(&path);
     let mut cache: VecDeque<(Request, Arc<Page>)> = VecDeque::new();
+    let mut render = VecDeque::<Request>::new();
+    let mut thumbnails = VecDeque::new();
     let mut scan: Option<Scan> = None;
     loop {
         use std::sync::mpsc::TryRecvError;
-        let first = if scan.is_some() {
+        let first = if scan.is_some() || !render.is_empty() || !thumbnails.is_empty() {
             match requests.try_recv() {
                 Ok(command) => Some(command),
                 Err(TryRecvError::Disconnected) => break,
@@ -159,7 +162,6 @@ fn worker(
             let Ok(command) = requests.recv() else { break };
             Some(command)
         };
-        let mut render = Vec::new();
         for command in first.into_iter().chain(requests.try_iter()) {
             match command {
                 Command::Layout => {
@@ -180,25 +182,11 @@ fn worker(
                         return;
                     }
                 }
-                Command::Thumbnail(index) => {
-                    let image = document.as_ref().map_err(Clone::clone).and_then(|doc| {
-                        let page = doc.pages().get(index).map_err(|e| e.to_string())?;
-                        bitmap(
-                            &page,
-                            &bitmap_config()
-                                .set_target_width(170)
-                                .set_maximum_height(200),
-                        )
-                        .map_err(|e| e.to_string())
-                    });
-                    if results
-                        .send_blocking(Response::Thumbnail(index, image))
-                        .is_err()
-                    {
-                        return;
-                    }
+                Command::Thumbnail(index) => thumbnails.push_back(index),
+                Command::Viewport { pages, width } => {
+                    render.retain(|req| req.width == width && pages.contains(&req.page));
                 }
-                Command::Render(request) => render.push(request),
+                Command::Render(request) => render.push_back(request),
                 Command::Search(id, query) => {
                     scan = None;
                     if !query.is_empty() {
@@ -217,27 +205,7 @@ fn worker(
                 }
             }
         }
-        if render.is_empty() {
-            if let Some(mut current) = scan.take() {
-                let done = document
-                    .as_ref()
-                    .map_err(Clone::clone)
-                    .and_then(|doc| current.advance(doc).map_err(|e| e.to_string()));
-                if matches!(done, Ok(false)) {
-                    scan = Some(current);
-                } else if results
-                    .send_blocking(Response::Matches(
-                        current.generation,
-                        done.map(|_| current.hits),
-                    ))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-            continue;
-        };
-        for request in render {
+        if let Some(request) = render.pop_front() {
             let result = document.as_ref().map_err(Clone::clone).and_then(|doc| {
                 if let Some(pos) = cache.iter().position(|(key, _)| *key == request) {
                     let (_, page) = cache.remove(pos).unwrap();
@@ -255,6 +223,39 @@ fn worker(
                 .is_err()
             {
                 return;
+            }
+        } else if let Some(index) = thumbnails.pop_front() {
+            let image = document.as_ref().map_err(Clone::clone).and_then(|doc| {
+                let page = doc.pages().get(index).map_err(|e| e.to_string())?;
+                bitmap(
+                    &page,
+                    &bitmap_config()
+                        .set_target_width(170)
+                        .set_maximum_height(200),
+                )
+                .map_err(|e| e.to_string())
+            });
+            if results
+                .send_blocking(Response::Thumbnail(index, image))
+                .is_err()
+            {
+                return;
+            }
+        } else if let Some(mut current) = scan.take() {
+            let done = document
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|doc| current.advance(doc).map_err(|e| e.to_string()));
+            if matches!(done, Ok(false)) {
+                scan = Some(current);
+            } else if results
+                .send_blocking(Response::Matches(
+                    current.generation,
+                    done.map(|_| current.hits),
+                ))
+                .is_err()
+            {
+                break;
             }
         }
     }
@@ -1442,6 +1443,42 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("reopened PDF did not render the saved page");
+    }
+
+    #[test]
+    #[ignore = "requires packaged PDFium beside the test executable"]
+    fn renders_latest_viewport_before_thumbnails() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/two-pages.pdf");
+        let (send, requests) = std::sync::mpsc::channel();
+        let (results, recv) = async_channel::bounded(1);
+        let enqueue = |page, width| send.send(Command::Render(Request { page, width })).unwrap();
+        send.send(Command::Thumbnail(0)).unwrap();
+        enqueue(0, 300);
+        enqueue(1, 300);
+        send.send(Command::Viewport {
+            pages: 1..2,
+            width: 300,
+        })
+        .unwrap();
+        send.send(Command::Viewport {
+            pages: 0..2,
+            width: 600,
+        })
+        .unwrap();
+        enqueue(0, 600);
+        enqueue(1, 600);
+        let thread = std::thread::spawn(move || worker(path, requests, results));
+        for page in 0..2 {
+            assert!(
+                matches!(recv.recv_blocking(), Ok(Response::Page(req, Ok(_))) if req.page == page && req.width == 600)
+            );
+        }
+        assert!(matches!(
+            recv.recv_blocking(),
+            Ok(Response::Thumbnail(0, Ok(_)))
+        ));
+        drop(send);
+        thread.join().unwrap();
     }
 
     #[test]

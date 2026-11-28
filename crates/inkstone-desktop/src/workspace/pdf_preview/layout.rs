@@ -163,6 +163,12 @@ impl Reader {
             visible.start = visible.start.min(self.page);
             visible.end = visible.end.max(self.page + 1);
         }
+        if self.wanted != visible || self.render_width != raster {
+            let _ = self.requests.send(Command::Viewport {
+                pages: visible.clone(),
+                width: raster,
+            });
+        }
         self.wanted = visible;
         self.pages.retain(|index, result| {
             let keep = self.wanted.contains(index) && self.render_width == raster;
