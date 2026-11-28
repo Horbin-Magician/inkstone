@@ -17,8 +17,13 @@ mod search;
 mod sidebar;
 use sidebar::Sidebar;
 mod text;
+use super::ui::tool;
 use super::*;
 use gpui_component::input::{Textarea, TextareaState};
+use gpui_component::{
+    Disableable, Selectable, Sizable, Theme,
+    button::{Button, ButtonVariants},
+};
 use pdfium_render::prelude::{PdfDocument, PdfRenderConfig, Pdfium};
 use search::{Hit, Scan};
 use std::{cell::Cell, collections::VecDeque, ops::Range, path::Path, rc::Rc, sync::OnceLock};
@@ -789,77 +794,126 @@ impl Render for Reader {
         let logical = self.width * self.zoom;
         self.update_pages(logical, window, cx);
         let view = cx.entity().downgrade();
+        let palette = crate::theme::palette(!Theme::global(cx).is_dark());
+        let divider = || div().h(px(18.)).w(px(1.)).mx_1().bg(palette.border);
         let mut bar = div()
-            .child(
-                div()
-                    .id("sidebar-toggle")
-                    .debug_selector(|| "sidebar-toggle".into())
-                    .cursor_pointer()
-                    .child(if self.sidebar.open {
-                        "收起侧栏"
-                    } else {
-                        "侧栏"
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.sidebar.open = !this.sidebar.open;
-                        cx.notify();
-                    })),
-            )
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_2()
-            .px_3()
-            .h(px(40.))
+            .gap_1()
+            .px_2()
+            .py_1()
             .flex_shrink_0()
-            .child(format!(
-                "{} / {}",
-                if self.count == 0 { 0 } else { self.page + 1 },
-                self.count
-            ))
-            .child(Input::new(&self.jump).w(px(64.)));
-        for (id, label) in [
-            ("prev", "上一页"),
-            ("next", "下一页"),
-            ("jump", "跳转"),
-            ("out", "缩小"),
-            ("in", "放大"),
-            ("fit", "适应宽度"),
-        ] {
-            bar = bar.child(
-                div()
-                    .id(id)
-                    .cursor_pointer()
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        match id {
-                            "prev" => this.navigate((this.page - 1).max(0)),
-                            "next" => this.navigate((this.page + 1).min((this.count - 1).max(0))),
-                            "jump" => {
-                                if let Ok(n) = this.jump.read(cx).value().trim().parse::<i32>()
-                                    && (1..=this.count).contains(&n)
-                                {
-                                    this.navigate(n - 1);
-                                }
-                            }
-                            "out" => this.zoom = (this.zoom / 1.25).max(0.25),
-                            "in" => this.zoom = (this.zoom * 1.25).min(4.),
-                            _ => this.zoom = 1.,
-                        }
-                        if matches!(id, "prev" | "next" | "jump") {
-                            this.reveal = None;
-                        }
+            .bg(palette.background)
+            .border_b_1()
+            .border_color(palette.border)
+            .child(
+                div().debug_selector(|| "sidebar-toggle".into()).child(
+                    tool("sidebar-toggle", "panel-left", "页面侧栏")
+                        .selected(self.sidebar.open)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.sidebar.open = !this.sidebar.open;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(divider())
+            .child(
+                tool("prev", "chevron-left", "上一页")
+                    .disabled(self.page == 0)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.navigate(this.page - 1);
                         cx.notify();
                     })),
             );
-        }
-        bar = bar.child(
+        let go_to_page = cx.listener(|this, _: &gpui_component::input::Enter, window, cx| {
+            if let Ok(n) = this.jump.read(cx).value().trim().parse::<i32>()
+                && (1..=this.count).contains(&n)
+            {
+                this.navigate(n - 1);
+                this.jump
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                window.focus(&this.focus, cx);
+                cx.notify();
+            }
+        });
+        let page_number = if self.jump.read(cx).focus_handle(cx).is_focused(window) {
             div()
-                .id("show-find")
-                .cursor_pointer()
-                .child("查找")
-                .on_click(cx.listener(|this, _, w, cx| this.open_find(w, cx))),
-        );
-        let mut content = div().relative().w(px(logical)).h(px(self
+                .on_action(go_to_page)
+                .child(Input::new(&self.jump).small().w(px(58.)))
+        } else {
+            div().debug_selector(|| "pdf-page-number".into()).child(
+                Button::new("jump")
+                    .compact()
+                    .ghost()
+                    .label(format!(
+                        "{}",
+                        if self.count == 0 { 0 } else { self.page + 1 }
+                    ))
+                    .disabled(self.count == 0)
+                    .tooltip("跳至页码")
+                    .accessibility_label("跳至页码")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.jump.update(cx, |input, cx| {
+                            input.set_value((this.page + 1).to_string(), window, cx);
+                            input.focus(window, cx);
+                            input.select_all(window, cx);
+                        });
+                        cx.notify();
+                    })),
+            )
+        };
+        bar = bar
+            .child(page_number)
+            .child(
+                div()
+                    .text_color(palette.muted)
+                    .child(format!("/ {}", self.count)),
+            )
+            .child(
+                tool("next", "chevron-right", "下一页")
+                    .disabled(self.page + 1 >= self.count)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.navigate(this.page + 1);
+                        cx.notify();
+                    })),
+            )
+            .child(divider())
+            .child(
+                tool("out", "minus", "缩小")
+                    .disabled(self.zoom <= 0.25)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.zoom = (this.zoom / 1.25).max(0.25);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("fit")
+                    .compact()
+                    .ghost()
+                    .label(format!("{:.0}%", self.zoom * 100.))
+                    .tooltip("适应宽度")
+                    .accessibility_label("适应宽度")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.zoom = 1.;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                tool("in", "plus", "放大")
+                    .disabled(self.zoom >= 4.)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.zoom = (this.zoom * 1.25).min(4.);
+                        cx.notify();
+                    })),
+            )
+            .child(div().flex_1())
+            .child(
+                tool("show-find", "search", "在 PDF 中查找")
+                    .selected(self.find_open)
+                    .on_click(cx.listener(|this, _, w, cx| this.open_find(w, cx))),
+            );
+        let mut content = div().mx_auto().relative().w(px(logical)).h(px(self
             .layout
             .as_ref()
             .map_or(0., |l| l.top(self.count, logical))));
@@ -997,6 +1051,7 @@ impl Render for Reader {
                                 div()
                                     .id("pdf-scroll")
                                     .track_scroll(&self.scroll)
+                                    .bg(palette.sidebar)
                                     .size_full()
                                     .overflow_scroll()
                                     .child(content),

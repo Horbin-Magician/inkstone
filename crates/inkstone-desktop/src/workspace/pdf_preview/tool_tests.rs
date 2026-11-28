@@ -133,3 +133,24 @@ fn pdf_ink_groups_strokes_and_reopens_at_a_different_zoom(cx: &mut TestAppContex
     click(&mut reopened, "delete-mark");
     assert!(Store::new(&pdf).read().unwrap().is_empty());
 }
+
+#[gpui::test]
+#[ignore = "requires packaged PDFium beside the test executable"]
+fn jump_to_page_from_the_reading_toolbar(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(init);
+    let dir = tempfile::tempdir().unwrap();
+    let (reader, mut view) = open(&fixture(dir.path()), cx);
+    click(&mut view, "pdf-page-number");
+    view.simulate_input("3");
+    view.simulate_keystrokes("enter");
+    reader
+        .read_with(&view, |r, _| assert_eq!(r.page, 0))
+        .unwrap();
+    view.simulate_keystrokes(&crate::shortcuts::command_default("ctrl-a"));
+    view.simulate_input("2");
+    view.simulate_keystrokes("enter");
+    reader
+        .read_with(&view, |r, _| assert_eq!(r.page, 1))
+        .unwrap();
+}
