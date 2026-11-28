@@ -815,6 +815,7 @@ impl Render for Reader {
                         .selected(self.sidebar.open)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.sidebar.open = !this.sidebar.open;
+                            this.reveal_thumbnail();
                             cx.notify();
                         })),
                 ),
@@ -999,6 +1000,11 @@ impl Render for Reader {
                         .key_context("PdfFind")
                         .debug_selector(|| "pdf-find".into())
                         .flex()
+                        .flex_wrap()
+                        .py_1()
+                        .bg(palette.surface)
+                        .border_b_1()
+                        .border_color(palette.border)
                         .items_center()
                         .gap_2()
                         .px_3()
@@ -1022,19 +1028,16 @@ impl Render for Reader {
                             [("prev-match", "上一处", -1), ("next-match", "下一处", 1)]
                                 .into_iter()
                                 .map(|(id, label, step)| {
-                                    div().id(id).cursor_pointer().child(label).on_click(
-                                        cx.listener(move |this, _, _, cx| {
+                                    markup_ui::action(id, label)
+                                        .disabled(self.hits.is_empty())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
                                             this.step_match(step);
                                             cx.notify();
-                                        }),
-                                    )
+                                        }))
                                 }),
                         )
                         .child(
-                            div()
-                                .id("close-find")
-                                .cursor_pointer()
-                                .child("关闭查找")
+                            tool("close-find", "x", "关闭查找")
                                 .on_click(cx.listener(|this, _, w, cx| this.close_find(w, cx))),
                         ),
                 )

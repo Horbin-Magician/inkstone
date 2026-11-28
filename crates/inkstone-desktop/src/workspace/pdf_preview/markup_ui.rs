@@ -374,13 +374,21 @@ impl Reader {
     }
 
     pub(super) fn markup_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = crate::theme::palette(!Theme::global(cx).is_dark());
         div()
             .id("pdf-annotations")
             .overflow_y_scroll()
             .flex_1()
             .min_h_0()
-            .px_3()
-            .when(self.annotations.is_empty(), |el| el.child("暂无标记"))
+            .p_2()
+            .when(self.annotations.is_empty(), |el| {
+                el.child(
+                    div()
+                        .p_2()
+                        .text_color(palette.muted)
+                        .child("选中原文后可添加标注"),
+                )
+            })
             .children(self.annotations.iter().enumerate().map(|(i, m)| {
                 let style = match m.style {
                     Style::Highlight => "高亮",
@@ -395,14 +403,24 @@ impl Reader {
                     .cursor_pointer()
                     .border_l_2()
                     .border_color(rgb(m.color.rgb()))
-                    .pl_2()
+                    .px_2()
+                    .py_1()
                     .my_1()
-                    .child(div().truncate().child(format!(
-                        "第 {} 页 · {}　{}",
+                    .hover(move |el| el.bg(palette.hover))
+                    .when(self.editing == Some(i), |el| el.bg(palette.selected))
+                    .child(div().text_color(palette.muted).child(format!(
+                        "第 {} 页 · {}",
                         i64::from(m.page) + 1,
-                        style,
-                        m.quote
+                        style
                     )))
+                    .when(!m.quote.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(m.quote.clone()),
+                        )
+                    })
                     .when(!m.comment.is_empty(), |el| {
                         el.child(div().child(m.comment.clone()))
                     })

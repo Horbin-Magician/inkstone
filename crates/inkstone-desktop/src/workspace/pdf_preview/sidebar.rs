@@ -14,6 +14,7 @@ type Thumbnail = Option<Result<Arc<RenderImage>, String>>;
 pub(super) struct Sidebar {
     pub(super) open: bool,
     tab: SidebarTab,
+    scroll: UniformListScrollHandle,
     pub(super) thumbnails: BTreeMap<i32, Thumbnail>,
 }
 
@@ -45,22 +46,35 @@ impl Reader {
         cx.notify();
     }
 
+    pub(super) fn reveal_thumbnail(&self) {
+        if self.sidebar.open && self.sidebar.tab == SidebarTab::Thumbnails && self.count > 0 {
+            self.sidebar
+                .scroll
+                .scroll_to_item(self.page as usize, ScrollStrategy::Nearest);
+        }
+    }
+
     pub(super) fn sidebar_view(&self, cx: &mut Context<Self>) -> Div {
-        let mut tabs = div().flex().gap_2().px_2().py_1();
+        let palette = crate::theme::palette(!Theme::global(cx).is_dark());
+        let mut tabs = div()
+            .flex()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(palette.border);
         for (id, label, tab) in [
             ("pdf-thumbnails", "缩略图", SidebarTab::Thumbnails),
             ("pdf-outline", "目录", SidebarTab::Outline),
             ("pdf-mark-list", "标记", SidebarTab::Marks),
         ] {
             tabs = tabs.child(
-                div()
-                    .id(id)
-                    .debug_selector(move || id.into())
-                    .cursor_pointer()
-                    .when(self.sidebar.tab == tab, |el| el.underline())
-                    .child(label)
+                markup_ui::action(id, label)
+                    .selected(self.sidebar.tab == tab)
+                    .toggled(self.sidebar.tab == tab)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.sidebar.tab = tab;
+                        this.reveal_thumbnail();
                         cx.notify();
                     })),
             );
@@ -72,6 +86,8 @@ impl Reader {
             .min_h_0()
             .flex_shrink_0()
             .border_r_1()
+            .bg(palette.surface)
+            .border_color(palette.border)
             .child(tabs);
         match self.sidebar.tab {
             SidebarTab::Marks => panel.child(self.markup_list(cx)),
@@ -91,7 +107,10 @@ impl Reader {
                             div()
                                 .id(("outline", i))
                                 .cursor_pointer()
+                                .rounded_md()
+                                .px_2()
                                 .py_1()
+                                .hover(move |el| el.bg(palette.hover))
                                 .child(title.clone())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.navigate(index);
@@ -106,7 +125,7 @@ impl Reader {
                 uniform_list(
                     "pdf-thumbnail-list",
                     self.count as usize,
-                    cx.processor(|this, range: Range<usize>, _, cx| {
+                    cx.processor(move |this, range: Range<usize>, _, cx| {
                         // GPUI also measures a single row before requesting the visible range.
                         if range != (0..1) {
                             this.sidebar.thumbnails.retain(|page, slot| {
@@ -150,10 +169,15 @@ impl Reader {
                                     .h(px(130.))
                                     .px_2()
                                     .py_1()
+                                    .mx_2()
+                                    .rounded_md()
+                                    .hover(move |el| el.bg(palette.hover))
                                     .cursor_pointer()
                                     .child(preview)
-                                    .child(format!("第 {} 页", i + 1))
-                                    .when(this.page == page, |el| el.underline())
+                                    .child(div().text_center().child(format!("第 {} 页", i + 1)))
+                                    .when(this.page == page, |el| {
+                                        el.bg(palette.accent_tint).text_color(palette.accent)
+                                    })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.navigate(page);
                                         cx.notify();
@@ -162,6 +186,7 @@ impl Reader {
                             .collect()
                     }),
                 )
+                .track_scroll(&self.sidebar.scroll)
                 .flex_1()
                 .min_h_0(),
             ),
