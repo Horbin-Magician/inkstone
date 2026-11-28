@@ -306,7 +306,6 @@ impl Workspace {
             .flex()
             .size_full()
             .min_w_0()
-            .p_4()
             .child(
                 div()
                     .debug_selector(|| "folder-table".into())
@@ -388,6 +387,10 @@ mod tests {
         });
         let chooser = visual.debug_bounds("folder-columns").unwrap();
         let table = visual.debug_bounds("folder-table").unwrap();
+        let pane = visual.debug_bounds("file-open-drop").unwrap();
+        assert_eq!(table.left(), pane.left());
+        assert_eq!(chooser.right(), pane.right());
+        assert_eq!(table.bottom(), pane.bottom());
         assert_eq!(chooser.left(), table.right());
         assert!(chooser.top() <= first.center().y && first.center().y <= chooser.bottom());
         let from = second.center();
