@@ -78,7 +78,7 @@ impl Reader {
         self.pages.get(&self.selected_page)?.as_ref().ok()
     }
 
-    pub(super) fn navigate(&mut self, page: i32) {
+    pub(in crate::workspace) fn navigate(&mut self, page: i32) {
         self.page = page;
         self.position.page = page;
         self.position.y = 0.;

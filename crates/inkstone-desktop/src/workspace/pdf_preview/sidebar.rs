@@ -15,33 +15,53 @@ pub(super) struct Sidebar {
     pub(super) open: bool,
     tab: SidebarTab,
     outline_requested: bool,
-    pub(super) outline: Option<Vec<(String, i32)>>,
+    pub(super) outline: Option<PdfOutline>,
     scroll: UniformListScrollHandle,
     pub(super) thumbnails: BTreeMap<i32, Thumbnail>,
 }
 
-pub(super) fn read_outline(doc: &PdfDocument<'_>) -> Vec<(String, i32)> {
+#[derive(Default)]
+pub(in crate::workspace) struct PdfOutline {
+    pub(in crate::workspace) headings: Vec<inkstone_core::index::Heading>,
+    pages: Vec<Option<i32>>,
+}
+
+pub(super) fn read_outline(doc: &PdfDocument<'_>) -> PdfOutline {
     let count = doc.pages().len();
-    doc.bookmarks()
-        .iter()
-        .filter_map(|bookmark| {
-            let index = bookmark
-                .destination()
-                .and_then(|d| d.page_index().ok())
-                .or_else(|| {
-                    bookmark
-                        .action()?
-                        .as_local_destination_action()?
-                        .destination()
-                        .ok()?
-                        .page_index()
-                        .ok()
-                })?;
-            (0..count)
-                .contains(&index)
-                .then_some((bookmark.title()?, index))
-        })
-        .collect()
+    let bookmarks = doc.bookmarks();
+    let mut levels = std::collections::HashMap::new();
+    let mut outline = PdfOutline::default();
+    for bookmark in bookmarks.iter() {
+        let level = bookmark
+            .parent()
+            .and_then(|p| levels.get(&p).copied())
+            .unwrap_or(1u8);
+        let Some(title) = bookmark.title().filter(|t| !t.trim().is_empty()) else {
+            levels.insert(bookmark, level);
+            continue;
+        };
+        let page = bookmark
+            .destination()
+            .and_then(|d| d.page_index().ok())
+            .or_else(|| {
+                bookmark
+                    .action()?
+                    .as_local_destination_action()?
+                    .destination()
+                    .ok()?
+                    .page_index()
+                    .ok()
+            })
+            .filter(|index| (0..count).contains(index));
+        levels.insert(bookmark, level.saturating_add(1));
+        outline.headings.push(inkstone_core::index::Heading {
+            level,
+            title,
+            offset: outline.pages.len(),
+        });
+        outline.pages.push(page);
+    }
+    outline
 }
 
 impl Sidebar {
@@ -55,6 +75,21 @@ impl Sidebar {
 }
 
 impl Reader {
+    pub(in crate::workspace) fn request_outline(&mut self) {
+        if !self.sidebar.outline_requested {
+            self.sidebar.outline_requested = true;
+            let _ = self.requests.send(Command::Outline);
+        }
+    }
+
+    pub(in crate::workspace) fn outline(&self) -> Option<&PdfOutline> {
+        self.sidebar.outline.as_ref()
+    }
+
+    pub(in crate::workspace) fn outline_page(&self, index: usize) -> Option<i32> {
+        self.outline()?.pages.get(index).copied().flatten()
+    }
+
     pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find_open = true;
         self.query.update(cx, |input, cx| {
@@ -100,9 +135,8 @@ impl Reader {
                     .toggled(self.sidebar.tab == tab)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.sidebar.tab = tab;
-                        if tab == SidebarTab::Outline && !this.sidebar.outline_requested {
-                            this.sidebar.outline_requested = true;
-                            let _ = this.requests.send(Command::Outline);
+                        if tab == SidebarTab::Outline {
+                            this.request_outline();
                         }
                         this.reveal_thumbnail();
                         cx.notify();
@@ -128,11 +162,11 @@ impl Reader {
                     .min_h_0()
                     .px_2();
                 if let Some(entries) = &self.sidebar.outline {
-                    if entries.is_empty() {
+                    if entries.headings.is_empty() {
                         outline = outline.child("此 PDF 没有目录");
                     }
-                    for (i, (title, page)) in entries.iter().enumerate() {
-                        let index = *page;
+                    for (i, heading) in entries.headings.iter().enumerate() {
+                        let page = self.outline_page(i);
                         outline = outline.child(
                             div()
                                 .id(("outline", i))
@@ -141,11 +175,13 @@ impl Reader {
                                 .px_2()
                                 .py_1()
                                 .hover(move |el| el.bg(palette.hover))
-                                .child(title.clone())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.navigate(index);
-                                    cx.notify();
-                                })),
+                                .child(heading.title.clone())
+                                .when_some(page, |row, page| {
+                                    row.on_click(cx.listener(move |this, _, _, cx| {
+                                        this.navigate(page);
+                                        cx.notify();
+                                    }))
+                                }),
                         );
                     }
                 } else {

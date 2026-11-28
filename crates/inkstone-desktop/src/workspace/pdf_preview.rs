@@ -112,7 +112,7 @@ enum Command {
     Search(u64, String),
 }
 enum Response {
-    Outline(Vec<(String, i32)>),
+    Outline(sidebar::PdfOutline),
     Layout(Result<Layout, String>),
     Page(Request, Result<Arc<Page>, String>),
     Matches(u64, Result<Vec<Hit>, String>),
@@ -322,6 +322,9 @@ pub(super) struct Reader {
     error: Option<String>,
 }
 
+pub(super) struct OutlineLoaded;
+impl EventEmitter<OutlineLoaded> for Reader {}
+
 impl Reader {
     pub(super) fn new(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (requests, rx) = std::sync::mpsc::channel();
@@ -363,7 +366,10 @@ impl Reader {
                 if this
                     .update(cx, |reader: &mut Self, cx| {
                         match response {
-                            Response::Outline(entries) => reader.sidebar.outline = Some(entries),
+                            Response::Outline(entries) => {
+                                reader.sidebar.outline = Some(entries);
+                                cx.emit(OutlineLoaded);
+                            }
                             Response::Layout(result) => match result {
                                 Ok(layout) => {
                                     reader.count = layout.count();
@@ -1106,6 +1112,51 @@ impl Render for Reader {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[gpui::test]
+    #[ignore = "requires packaged PDFium beside the test executable"]
+    fn workspace_outline_navigates_pdf_bookmarks(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("chapters.pdf");
+        std::fs::write(&pdf, include_bytes!("../../tests/fixtures/two-pages.pdf")).unwrap();
+        let workspace = cx.add_window(Workspace::new);
+        let reader = workspace
+            .update(cx, |w, window, cx| {
+                w.startup_pending = false;
+                w.ui.prefs.right_open = true;
+                w.ui.right_mode = 0;
+                w.open_preview_tab(pdf, window, cx);
+                let Some(TabPreview::Pdf(reader)) = w.tabs[w.active.unwrap()].preview.clone()
+                else {
+                    panic!("expected PDF tab");
+                };
+                reader
+            })
+            .unwrap();
+        let mut visual = VisualTestContext::from_window(workspace.into(), cx);
+        visual.simulate_resize(size(px(1200.), px(820.)));
+        for _ in 0..300 {
+            visual.executor().advance_clock(Duration::from_millis(15));
+            visual.run_until_parked();
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            if let Some(row) = visual.debug_bounds("outline-row-1") {
+                reader.read_with(&visual, |r, _| {
+                    let headings = &r.outline().unwrap().headings;
+                    assert_eq!(
+                        (headings[1].title.as_str(), headings[1].level),
+                        ("Section", 2)
+                    );
+                    assert_eq!(r.page, 0);
+                });
+                visual.simulate_click(row.center(), Modifiers::default());
+                reader.read_with(&visual, |r, _| assert_eq!(r.page, 1));
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("PDF bookmarks did not appear in the workspace outline");
+    }
 
     #[gpui::test]
     #[ignore = "requires packaged PDFium beside the test executable"]

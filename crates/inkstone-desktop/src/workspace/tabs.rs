@@ -186,6 +186,10 @@ impl Workspace {
                 .as_ref()
                 .map_or_else(|| path.clone(), |v| v.root.join(&path));
             let reader = cx.new(|cx| pdf_preview::Reader::new(full, window, cx));
+            cx.subscribe(&reader, |_, _, _: &pdf_preview::OutlineLoaded, cx| {
+                cx.notify()
+            })
+            .detach();
             cx.subscribe_in(
                 &reader,
                 window,

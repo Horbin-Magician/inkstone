@@ -3,7 +3,7 @@ use super::ui::{icon, tool};
 use super::*;
 use crate::theme::MIN_UI_FONT_SIZE;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_component::{Selectable, button::*, list::ListItem};
+use gpui_component::{Disableable, Selectable, button::*, list::ListItem};
 use std::rc::Rc;
 
 type OutlineKey = Rc<(PathBuf, Vec<inkstone_core::index::Heading>)>;
@@ -263,6 +263,13 @@ impl Workspace {
         } else {
             String::new()
         };
+        let pdf = self.main_tab().and_then(|i| match &self.tabs[i].preview {
+            Some(TabPreview::Pdf(reader)) if pane.is_none() && self.ui.right_mode == 0 => {
+                Some((self.tabs[i].path.clone(), reader.clone()))
+            }
+            _ => None,
+        });
+        let mut pdf_loading = false;
         let (fold_key, headings) = if self.ui.right_mode == 0 {
             if let Some(pane) = &pane {
                 let pane = pane.read(cx);
@@ -271,6 +278,16 @@ impl Workspace {
                     &pane.parsed.headings,
                     &outline_query,
                     pane.heading_numbering,
+                )
+            } else if let Some((path, reader)) = &pdf {
+                reader.update(cx, |r, _| r.request_outline());
+                let outline = reader.read(cx).outline();
+                pdf_loading = outline.is_none();
+                self.ui.outline.project(
+                    path,
+                    outline.map_or(&[], |o| o.headings.as_slice()),
+                    &outline_query,
+                    false,
                 )
             } else {
                 self.ui
@@ -391,7 +408,11 @@ impl Workspace {
                                     .text_center()
                                     .text_size(px(MIN_UI_FONT_SIZE))
                                     .text_color(crate::theme::palette(self.ui.prefs.light).muted)
-                                    .child(if outline_query.is_empty() {
+                                    .child(if pdf_loading {
+                                        "正在加载目录…"
+                                    } else if pdf.is_some() && outline_query.is_empty() {
+                                        "此 PDF 没有目录"
+                                    } else if outline_query.is_empty() {
                                         "笔记中的标题会显示在这里"
                                     } else {
                                         "没有匹配的标题"
@@ -410,6 +431,12 @@ impl Workspace {
                                             let pane = pane.clone();
                                             let key = fold_key.clone();
                                             let offset = h.offset;
+                                            let pdf_page = pdf.as_ref().and_then(|(_, reader)| {
+                                                reader
+                                                    .read(cx)
+                                                    .outline_page(offset)
+                                                    .map(|page| (reader.clone(), page))
+                                            });
                                             div()
                                                 .id(("outline", i))
                                                 .debug_selector(move || format!("outline-row-{i}"))
@@ -455,6 +482,9 @@ impl Workspace {
                                                 ))
                                                 .child(
                                                     Button::new(("outline-jump", offset))
+                                                        .disabled(
+                                                            pdf.is_some() && pdf_page.is_none(),
+                                                        )
                                                         .ghost()
                                                         .compact()
                                                         .h(px(28.))
@@ -481,7 +511,14 @@ impl Workspace {
                                                         )
                                                         .on_click(cx.listener(
                                                             move |_, _, w, cx| {
-                                                                if let Some(pane) = &pane {
+                                                                if let Some((reader, page)) =
+                                                                    &pdf_page
+                                                                {
+                                                                    reader.update(cx, |r, cx| {
+                                                                        r.navigate(*page);
+                                                                        cx.notify();
+                                                                    });
+                                                                } else if let Some(pane) = &pane {
                                                                     pane.update(cx, |p, cx| {
                                                                         p.jump(offset, w, cx)
                                                                     });
