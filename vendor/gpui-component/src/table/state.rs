@@ -2646,6 +2646,44 @@ where
             .children(loading_view)
             .when(!loading, |this| {
                 this.child(inner_table)
+                    .when(self.options.column_dividers, |this| {
+                        let state = cx.entity();
+                        let visible = self.calculate_visible_leaf_col_range(left_columns_count).0;
+                        this.child(
+                            gpui::canvas(
+                                |_, _, _| {},
+                                move |bounds, _, window, cx| {
+                                    let table = state.read(cx);
+                                    for ix in (0..left_columns_count).chain(visible.clone()) {
+                                        if ix + 1 == columns_count {
+                                            continue;
+                                        }
+                                        let header = table.col_groups[ix].bounds;
+                                        let x = header.right() - px(1.);
+                                        if x < bounds.left()
+                                            || x >= bounds.right()
+                                            || (ix >= left_columns_count
+                                                && left_columns_count > 0
+                                                && x < table.fixed_head_cols_bounds.right())
+                                        {
+                                            continue;
+                                        }
+                                        let line = Bounds::from_corners(
+                                            gpui::point(x, header.bottom()),
+                                            gpui::point(x + px(1.), bounds.bottom()),
+                                        );
+                                        window.paint_quad(gpui::fill(
+                                            line,
+                                            cx.theme().table_row_border,
+                                        ));
+                                    }
+                                },
+                            )
+                            .absolute()
+                            .inset_0()
+                            .size_full(),
+                        )
+                    })
                     .child(ScrollableMask::new(
                         Axis::Horizontal,
                         &self.horizontal_scroll_handle,

@@ -35,6 +35,7 @@ pub(super) struct TableOptions {
     pub(super) stripe: bool,
     /// Set to use border style of the table.
     pub(super) bordered: bool,
+    pub(super) column_dividers: bool,
     /// The cell size of the table.
     pub(super) size: Size,
 }
@@ -45,6 +46,7 @@ impl Default for TableOptions {
             scrollbar_visible: Edges::all(true),
             stripe: false,
             bordered: true,
+            column_dividers: false,
             size: Size::default(),
         }
     }
@@ -114,6 +116,12 @@ where
     /// Set to use border style of the table, default to true.
     pub fn bordered(mut self, bordered: bool) -> Self {
         self.options.bordered = bordered;
+        self
+    }
+
+    /// Extend the interior column dividers to the bottom of the table.
+    pub fn column_dividers(mut self, visible: bool) -> Self {
+        self.options.column_dividers = visible;
         self
     }
 

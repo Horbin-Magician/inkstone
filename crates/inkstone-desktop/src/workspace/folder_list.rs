@@ -355,7 +355,7 @@ impl Workspace {
             .debug_selector(|| "folder-table".into())
             .size_full()
             .min_w_0()
-            .child(DataTable::new(state).bordered(false))
+            .child(DataTable::new(state).bordered(false).column_dividers(true))
             .into_any_element()
     }
 }
