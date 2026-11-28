@@ -108,6 +108,8 @@ fn column_sizes(key: &str) -> (f32, f32) {
     }
 }
 
+const FILE_LIST_INSET: f32 = 6.;
+
 struct FolderTable {
     workspace: WeakEntity<Workspace>,
     folder: PathBuf,
@@ -272,12 +274,17 @@ impl TableDelegate for FolderTable {
         &mut self,
         row: usize,
         _: &mut Window,
-        _: &mut Context<TableState<Self>>,
+        cx: &mut Context<TableState<Self>>,
     ) -> Stateful<Div> {
         div()
             .id(("folder-file", row))
             .debug_selector(move || format!("folder-file-{row}").into())
             .cursor_pointer()
+            .rounded(px(5.))
+            .border_b_0()
+            .when(row % 2 == 1, |row| {
+                row.bg(gpui_component::Theme::global(cx).tokens.table_even)
+            })
     }
 
     fn move_column(
@@ -393,12 +400,9 @@ impl Workspace {
             .debug_selector(|| "folder-table".into())
             .size_full()
             .min_w_0()
-            .child(
-                DataTable::new(state)
-                    .bordered(false)
-                    .column_dividers(true)
-                    .stripe(true),
-            )
+            .px(px(FILE_LIST_INSET))
+            .bg(gpui_component::Theme::global(cx).tokens.table)
+            .child(DataTable::new(state).bordered(false))
             .into_any_element()
     }
 }
@@ -468,11 +472,13 @@ mod tests {
         assert!(visual.debug_bounds("folder-columns").is_none());
         let table = visual.debug_bounds("folder-table").unwrap();
         let pane = visual.debug_bounds("file-open-drop").unwrap();
+        assert!(visual.debug_bounds("folder-file-1").is_some());
+        assert!(visual.debug_bounds("folder-file-2").is_none());
         assert_eq!(first.top(), table.top());
         assert_eq!(table.left(), pane.left());
         assert_eq!(table.right(), pane.right());
         assert_eq!(table.bottom(), pane.bottom());
-        assert!((last.right() - table.right()).abs() <= px(1.));
+        assert!((last.right() + px(FILE_LIST_INSET) - table.right()).abs() <= px(1.));
         let divider = point(first.right() - px(1.), first.center().y);
         visual.simulate_mouse_down(divider, MouseButton::Left, Modifiers::default());
         for dx in [8., 32.] {
@@ -492,7 +498,7 @@ mod tests {
         let [resized, second, _, _, last] = headers(&mut visual);
         assert!(resized.right() > first.right());
         assert!((second.right() - original_second.right()).abs() <= px(1.));
-        assert!((last.right() - table.right()).abs() <= px(1.));
+        assert!((last.right() + px(FILE_LIST_INSET) - table.right()).abs() <= px(1.));
         let saved = inkstone_core::preferences::Preferences::load(
             &root.path().join(".inkstone-workspace.json"),
         );
@@ -578,13 +584,15 @@ mod tests {
             })
             .unwrap();
         let current = headers(&mut visual);
-        assert!((current[4].right() - table.right()).abs() <= px(1.));
+        assert!((current[4].right() + px(FILE_LIST_INSET) - table.right()).abs() <= px(1.));
         visual.simulate_resize(size(px(1600.), px(800.)));
         visual.run_until_parked();
         visual.update(|window, cx| window.draw(cx).clear(cx));
         let wider = visual.debug_bounds("folder-table").unwrap();
         assert!(wider.size.width > table.size.width);
-        assert!((headers(&mut visual)[4].right() - wider.right()).abs() <= px(1.));
+        assert!(
+            (headers(&mut visual)[4].right() + px(FILE_LIST_INSET) - wider.right()).abs() <= px(1.)
+        );
 
         handle
             .update(&mut visual, |w, _, cx| {
