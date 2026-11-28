@@ -2209,7 +2209,7 @@ impl Render for Workspace {
             .and_then(|i| self.tabs.get(i))
             .map(|t| t.pane.clone());
         let primary = self.editor_group(main_index, main_pane, false, cx);
-        let center = if self.ui.folder_files.is_some() {
+        let center = if self.showing_folder_list() {
             self.folder_file_list(cx)
         } else if let Some(split) = &self.views.split {
             let secondary = self.editor_group(

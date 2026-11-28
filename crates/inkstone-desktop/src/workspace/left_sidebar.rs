@@ -56,18 +56,24 @@ impl Workspace {
     pub(super) fn leave_folder_list(&mut self, cx: &mut Context<Self>) {
         if self.ui.folder_files.take().is_some() {
             self.ui.tree_active = None;
+            self.ui.last_revealed_file = None;
             self.rebuild_sorted_tree(cx);
         }
+    }
+
+    pub(super) fn showing_folder_list(&self) -> bool {
+        self.ui.folder_files.is_some() && self.active.is_none()
     }
 
     fn toggle_folder_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.ui.folder_files.is_some() {
             self.leave_folder_list(cx);
-            if let Some(index) = self
-                .views
-                .main
-                .and_then(|id| self.tabs.iter().position(|t| t.id == id))
-                .or_else(|| (!self.tabs.is_empty()).then_some(0))
+            if self.active.is_none()
+                && let Some(index) = self
+                    .views
+                    .main
+                    .and_then(|id| self.tabs.iter().position(|t| t.id == id))
+                    .or_else(|| (!self.tabs.is_empty()).then_some(0))
             {
                 self.focus_primary(index, window, cx);
             }
@@ -87,16 +93,23 @@ impl Workspace {
                 .unwrap_or(std::path::Path::new(""))
                 .to_path_buf()
         };
-        self.navigation_generation += 1;
-        self.pending_navigation = None;
-        self.pending_jump = None;
-        self.views.secondary_focused = false;
-        self.active = None;
-        self.ui.tree_active = Some(folder);
         self.ui.folder_files = Some(Default::default());
-        window.focus(&self.ui.workspace_focus, cx);
+        self.select_tree_folder(folder, window, cx);
         self.rebuild_sorted_tree(cx);
-        self.run_search(cx);
+    }
+
+    fn select_tree_folder(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.ui.tree_active = Some(folder);
+        if self.ui.folder_files.is_some() {
+            self.navigation_generation += 1;
+            self.pending_navigation = None;
+            self.pending_jump = None;
+            self.views.secondary_focused = false;
+            self.active = None;
+            window.focus(&self.ui.workspace_focus, cx);
+            self.run_search(cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn folder_file_list(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -171,12 +184,11 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn activate_tree_root(&mut self, cx: &mut Context<Self>) {
+    fn activate_tree_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // An explicit empty path distinguishes the root from no tree selection.
-        self.ui.tree_active = Some(PathBuf::new());
+        self.select_tree_folder(PathBuf::new(), window, cx);
         self.tree
             .update(cx, |tree, cx| tree.set_selected_index(None, cx));
-        cx.notify();
     }
 
     pub(super) fn open_tree_file(
@@ -332,9 +344,16 @@ impl Workspace {
         else {
             return false;
         };
-        let tree_path: PathBuf = path.components().collect();
+        let mut tree_path: PathBuf = path.components().collect();
+        if self.ui.folder_files.is_some() {
+            tree_path.pop();
+        }
         let id: SharedString = tree_path.to_string_lossy().to_string().into();
         let found = self.tree.update(cx, |tree, cx| {
+            if tree_path.as_os_str().is_empty() {
+                tree.set_selected_index(None, cx);
+                return true;
+            }
             tree.reveal_item(&id, ScrollStrategy::Center, cx);
             if let Some(index) = tree.index_of(&id) {
                 tree.set_selected_index(Some(index), cx);
@@ -344,6 +363,9 @@ impl Workspace {
             }
         });
         if found {
+            if self.ui.folder_files.is_some() {
+                self.ui.tree_active = Some(tree_path);
+            }
             self.ui.last_revealed_file = Some((self.generation, path));
         }
         found
@@ -540,8 +562,10 @@ impl Workspace {
                     cx.stop_propagation();
                     if !is_editing {
                         let _ = weak.update(cx, |this, cx| {
-                            this.ui.tree_active = Some(path.clone());
-                            if !folder {
+                            if folder {
+                                this.select_tree_folder(path.clone(), window, cx);
+                            } else {
+                                this.ui.tree_active = Some(path.clone());
                                 this.open_tree_file(path.clone(), window, cx);
                             }
                             cx.notify();
@@ -781,14 +805,18 @@ impl Workspace {
                                     .as_ref()
                                     .is_none_or(|p| p.as_os_str().is_empty()),
                             )
-                            .on_click(cx.listener(|this, _, _, cx| this.activate_tree_root(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.activate_tree_root(window, cx)
+                            })),
                     )
                 })
                 .child(
                     div()
                         .id("tree-root-drop")
                         .debug_selector(|| "tree-root-drop".into())
-                        .on_click(cx.listener(|this, _, _, cx| this.activate_tree_root(cx)))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.activate_tree_root(window, cx)),
+                        )
                         .flex_1()
                         .min_h_0()
                         .px_3()
@@ -820,7 +848,8 @@ impl Workspace {
                                 {
                                     return menu;
                                 }
-                                let _ = weak.update(cx, |this, cx| this.activate_tree_root(cx));
+                                let _ =
+                                    weak.update(cx, |this, cx| this.activate_tree_root(window, cx));
                                 for (label, mode) in [
                                     ("新建笔记", NameMode::New),
                                     ("新建文件夹", NameMode::Folder),

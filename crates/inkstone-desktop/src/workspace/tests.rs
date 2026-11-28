@@ -19,6 +19,7 @@ fn expanded_folder_list_opens_files_and_existing_tabs(cx: &mut TestAppContext) {
             w.ui.folders = vec!["folder".into()];
             w.ui.prefs.left_open = true;
             w.ui.prefs.default_reading = false;
+            w.ui.prefs.auto_reveal_file = true;
             w.add_tab("root.md".into(), Some("root.md".into()), false, window, cx);
             w.sync_index_ui(cx);
         })
@@ -55,17 +56,27 @@ fn expanded_folder_list_opens_files_and_existing_tabs(cx: &mut TestAppContext) {
             assert_eq!(w.active, Some(1));
             assert_eq!(w.tabs[1].path, PathBuf::from("folder/note2.md"));
             assert!(w.tabs[1].pane.read(cx).reading);
-            assert!(w.ui.folder_files.is_none());
+            assert!(w.ui.folder_files.is_some());
+            assert_eq!(w.main_tab(), w.active);
         })
         .unwrap();
-    click("folder-list-toggle", &mut visual);
+    click("tree-name-0", &mut visual);
     click("workspace-tab-0", &mut visual);
     handle
         .update(&mut visual, |w, _, cx| {
             assert_eq!(w.active, Some(0));
             assert_eq!(w.tabs.len(), 2);
             assert!(w.tabs[0].pane.read(cx).reading);
+            assert_eq!(w.ui.tree_active, Some(PathBuf::new()));
+            assert!(w.ui.folder_files.is_some());
+            assert_eq!(w.main_tab(), w.active);
+        })
+        .unwrap();
+    click("folder-list-toggle", &mut visual);
+    handle
+        .update(&mut visual, |w, _, _| {
             assert!(w.ui.folder_files.is_none());
+            assert_eq!(w.main_tab(), Some(0));
         })
         .unwrap();
 }
