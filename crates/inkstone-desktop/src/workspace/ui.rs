@@ -153,6 +153,7 @@ pub(super) struct UiState {
     pub name_mode: Option<NameMode>,
     pub folder_target: Option<PathBuf>,
     pub tree_name: Option<super::tree_name::TreeName>,
+    pub folder_files: Option<std::collections::HashMap<PathBuf, Vec<PathBuf>>>,
     pub tree_active: Option<PathBuf>,
     pub settings: bool,
     pub settings_tab: usize,
@@ -499,6 +500,7 @@ impl UiState {
             quick_open: false,
             name_mode: None,
             tree_name: None,
+            folder_files: None,
             tree_active: None,
             folder_target: None,
             settings: false,
@@ -1521,6 +1523,7 @@ impl Workspace {
                         let pinned = t.pinned;
                         div()
                             .id(("tab", t.id))
+                            .debug_selector(move || format!("workspace-tab-{tab_id}").into())
                             .occlude()
                             .on_drop(cx.listener(
                                 |this, drag: &super::left_sidebar::DraggedFile, w, cx| {
@@ -2206,7 +2209,9 @@ impl Render for Workspace {
             .and_then(|i| self.tabs.get(i))
             .map(|t| t.pane.clone());
         let primary = self.editor_group(main_index, main_pane, false, cx);
-        let center = if let Some(split) = &self.views.split {
+        let center = if self.ui.folder_files.is_some() {
+            self.folder_file_list(cx)
+        } else if let Some(split) = &self.views.split {
             let secondary = self.editor_group(
                 self.tabs.iter().position(|t| t.id == split.source),
                 Some(split.pane.clone()),

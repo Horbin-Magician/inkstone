@@ -256,6 +256,7 @@ impl Workspace {
         self.recoveries_loading = false;
         self.search_jobs.cancel();
         self.cancel_tree_name(cx);
+        self.leave_folder_list(cx);
         self.ui.tree_active = None;
         self.background_tasks.reset();
         self.generation += 1;

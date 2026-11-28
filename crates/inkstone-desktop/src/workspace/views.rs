@@ -363,6 +363,9 @@ impl Workspace {
             .map(|t| t.pane.clone())
     }
     pub(super) fn main_tab(&self) -> Option<usize> {
+        if self.ui.folder_files.is_some() {
+            return None;
+        }
         if self.views.split.is_some() {
             self.views
                 .main

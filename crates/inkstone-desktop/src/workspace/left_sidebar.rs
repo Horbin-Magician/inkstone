@@ -53,6 +53,124 @@ impl DraggedFile {
 }
 
 impl Workspace {
+    pub(super) fn leave_folder_list(&mut self, cx: &mut Context<Self>) {
+        if self.ui.folder_files.take().is_some() {
+            self.ui.tree_active = None;
+            self.rebuild_sorted_tree(cx);
+        }
+    }
+
+    fn toggle_folder_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ui.folder_files.is_some() {
+            self.leave_folder_list(cx);
+            if let Some(index) = self
+                .views
+                .main
+                .and_then(|id| self.tabs.iter().position(|t| t.id == id))
+                .or_else(|| (!self.tabs.is_empty()).then_some(0))
+            {
+                self.focus_primary(index, window, cx);
+            }
+            return;
+        }
+        let selected = self
+            .ui
+            .tree_active
+            .clone()
+            .or_else(|| self.active.map(|i| self.tabs[i].path.clone()))
+            .unwrap_or_default();
+        let folder = if self.ui.folders.contains(&selected) {
+            selected
+        } else {
+            selected
+                .parent()
+                .unwrap_or(std::path::Path::new(""))
+                .to_path_buf()
+        };
+        self.navigation_generation += 1;
+        self.pending_navigation = None;
+        self.pending_jump = None;
+        self.views.secondary_focused = false;
+        self.active = None;
+        self.ui.tree_active = Some(folder);
+        self.ui.folder_files = Some(Default::default());
+        window.focus(&self.ui.workspace_focus, cx);
+        self.rebuild_sorted_tree(cx);
+        self.run_search(cx);
+    }
+
+    pub(super) fn folder_file_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        let folder = self.ui.tree_active.clone().unwrap_or_default();
+        let title = if folder.as_os_str().is_empty() {
+            "笔记库根目录".to_owned()
+        } else {
+            folder.display().to_string()
+        };
+        let count = self
+            .ui
+            .folder_files
+            .as_ref()
+            .and_then(|folders| folders.get(&folder))
+            .map_or(0, Vec::len);
+        let colors = crate::theme::palette(self.ui.prefs.light);
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .p_4()
+            .gap_2()
+            .child(
+                div()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(title),
+            )
+            .when(count == 0, |s| {
+                s.child(div().text_color(colors.muted).child("此文件夹中没有文件"))
+            })
+            .when(count > 0, |s| {
+                s.child(
+                    uniform_list(
+                        SharedString::from(format!("folder-files-{}", folder.display())),
+                        count,
+                        cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                            let files = this
+                                .ui
+                                .folder_files
+                                .as_ref()
+                                .and_then(|folders| folders.get(&folder));
+                            range
+                                .filter_map(|i| {
+                                    let path = files?.get(i)?.clone();
+                                    let name = path.file_name()?.to_string_lossy().into_owned();
+                                    Some(
+                                        div()
+                                            .id(("folder-file", i))
+                                            .debug_selector(move || {
+                                                format!("folder-file-{i}").into()
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .px_2()
+                                            .h(px(32.))
+                                            .rounded_md()
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(colors.hover))
+                                            .child(div().truncate().child(name))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.open_tree_file(path.clone(), window, cx)
+                                            })),
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                        }),
+                    )
+                    .flex_1(),
+                )
+            })
+            .into_any_element()
+    }
+
     fn activate_tree_root(&mut self, cx: &mut Context<Self>) {
         // An explicit empty path distinguishes the root from no tree selection.
         self.ui.tree_active = Some(PathBuf::new());
@@ -635,8 +753,30 @@ impl Workspace {
                                     this.rebuild_sorted_tree(cx);
                                 }),
                             ),
+                        )
+                        .child(
+                            tool("folder-list", "list", "切换文件列表扩展模式")
+                                .debug_selector(|| "folder-list-toggle".into())
+                                .selected(self.ui.folder_files.is_some())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_folder_list(window, cx)
+                                })),
                         ),
                 )
+                .when(self.ui.folder_files.is_some(), |s| {
+                    s.child(
+                        Button::new("folder-list-root")
+                            .ghost()
+                            .label("笔记库根目录")
+                            .selected(
+                                self.ui
+                                    .tree_active
+                                    .as_ref()
+                                    .is_none_or(|p| p.as_os_str().is_empty()),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.activate_tree_root(cx))),
+                    )
+                })
                 .child(
                     div()
                         .id("tree-root-drop")
@@ -875,7 +1015,7 @@ impl Workspace {
             .iter()
             .map(PathBuf::as_path)
             .collect();
-        let items = apply(
+        let mut items = apply(
             items,
             &folders,
             &expanded,
@@ -883,6 +1023,39 @@ impl Workspace {
             self.ui.prefs.sort_by,
             self.ui.prefs.sort_descending,
         );
+        if let Some(files) = &mut self.ui.folder_files {
+            fn collect_files(
+                items: &mut Vec<TreeItem>,
+                parent: &std::path::Path,
+                files: &mut std::collections::HashMap<PathBuf, Vec<PathBuf>>,
+                editing: Option<&PathBuf>,
+            ) {
+                let mut children = Vec::new();
+                items.retain_mut(|item| {
+                    let path = PathBuf::from(item.id.as_ref());
+                    if item.is_folder() {
+                        collect_files(&mut item.children, &path, files, editing);
+                        true
+                    } else if Some(&path) == editing {
+                        true
+                    } else {
+                        children.push(path);
+                        false
+                    }
+                });
+                files.insert(parent.to_owned(), children);
+            }
+            files.clear();
+            collect_files(&mut items, std::path::Path::new(""), files, creating);
+            if self
+                .ui
+                .tree_active
+                .as_ref()
+                .is_some_and(|path| !files.contains_key(path))
+            {
+                self.ui.tree_active = Some(PathBuf::new());
+            }
+        }
         self.tree.update(cx, |tree, cx| {
             let selected = tree.selected_item().cloned();
             tree.set_items(items, cx);

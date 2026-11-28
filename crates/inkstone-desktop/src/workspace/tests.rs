@@ -3,6 +3,74 @@ use crate::test_support::PlatformKeys;
 use core::prelude::v1::test;
 
 #[gpui::test]
+fn expanded_folder_list_opens_files_and_existing_tabs(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("folder")).unwrap();
+    for path in ["root.md", "folder/note2.md", "folder/note10.md"] {
+        std::fs::write(root.path().join(path), path).unwrap();
+    }
+    let handle = cx.add_window(Workspace::new);
+    handle
+        .update(cx, |w, window, cx| {
+            let vault = Vault::open(root.path(), app_dir().join("recovery")).unwrap();
+            w.index = Arc::new(Index::build(&vault).unwrap());
+            w.vault = Some(vault);
+            w.ui.folders = vec!["folder".into()];
+            w.ui.prefs.left_open = true;
+            w.ui.prefs.default_reading = false;
+            w.add_tab("root.md".into(), Some("root.md".into()), false, window, cx);
+            w.sync_index_ui(cx);
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(1100.), px(800.)));
+    let click = |selector: &'static str, visual: &mut VisualTestContext| {
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = visual.debug_bounds(selector).unwrap();
+        visual.simulate_click(bounds.center(), Modifiers::default());
+        visual.run_until_parked();
+    };
+    click("folder-list-toggle", &mut visual);
+    click("tree-name-0", &mut visual);
+    handle
+        .update(&mut visual, |w, _, cx| {
+            assert_eq!(w.active, None);
+            assert_eq!(w.main_tab(), None);
+            assert_eq!(w.tabs.len(), 1);
+            assert_eq!(w.ui.tree_active, Some("folder".into()));
+            assert_eq!(w.tree.read(cx).depths().len(), 1);
+            assert_eq!(
+                w.ui.folder_files.as_ref().unwrap()[std::path::Path::new("folder")],
+                [
+                    PathBuf::from("folder/note2.md"),
+                    PathBuf::from("folder/note10.md")
+                ]
+            );
+        })
+        .unwrap();
+    click("folder-file-0", &mut visual);
+    handle
+        .update(&mut visual, |w, _, cx| {
+            assert_eq!(w.active, Some(1));
+            assert_eq!(w.tabs[1].path, PathBuf::from("folder/note2.md"));
+            assert!(w.tabs[1].pane.read(cx).reading);
+            assert!(w.ui.folder_files.is_none());
+        })
+        .unwrap();
+    click("folder-list-toggle", &mut visual);
+    click("workspace-tab-0", &mut visual);
+    handle
+        .update(&mut visual, |w, _, cx| {
+            assert_eq!(w.active, Some(0));
+            assert_eq!(w.tabs.len(), 2);
+            assert!(w.tabs[0].pane.read(cx).reading);
+            assert!(w.ui.folder_files.is_none());
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn tree_drag_to_content_and_navigation_opens_new_tabs(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let root = std::env::temp_dir().join(format!("inkstone-tree-open-{}", std::process::id()));

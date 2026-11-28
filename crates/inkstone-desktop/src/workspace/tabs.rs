@@ -50,7 +50,9 @@ impl Workspace {
                 pane.navigation.visit(path.clone());
             }
             pane.live = self.ui.prefs.default_live_preview;
-            pane.reading = self.ui.prefs.default_reading && !new && !path.as_os_str().is_empty();
+            pane.reading = (self.ui.prefs.default_reading || self.ui.folder_files.is_some())
+                && !new
+                && !path.as_os_str().is_empty();
             pane
         });
         let paths = self.cached_link_paths(&path);
@@ -217,6 +219,7 @@ impl Workspace {
                 };
                 Some(attachment_properties::AttachmentProperties::open(&full))
             });
+        self.leave_folder_list(cx);
         self.tabs.push(Tab {
             attachment_properties,
             preview,
@@ -266,6 +269,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.ui.folder_files.is_some()
+            && self.tabs[index].preview.is_none()
+            && !self.tabs[index].path.as_os_str().is_empty()
+        {
+            self.tabs[index].pane.update(cx, |pane, cx| {
+                pane.reading = true;
+                cx.notify();
+            });
+        }
+        self.leave_folder_list(cx);
         if self.active != Some(index) {
             self.navigation_generation += 1;
             self.pending_navigation = None;
@@ -503,7 +516,8 @@ impl Workspace {
         self.active = active_id
             .and_then(|id| self.tabs.iter().position(|t| t.id == id))
             .or_else(|| {
-                (!self.tabs.is_empty()).then_some(index.min(self.tabs.len().saturating_sub(1)))
+                (self.ui.folder_files.is_none() && !self.tabs.is_empty())
+                    .then_some(index.min(self.tabs.len().saturating_sub(1)))
             });
         if self.views.secondary_focused
             && let Some(split) = &self.views.split
