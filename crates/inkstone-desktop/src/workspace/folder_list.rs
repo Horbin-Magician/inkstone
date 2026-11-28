@@ -317,7 +317,9 @@ impl Workspace {
             .debug_selector(|| "folder-table".into())
             .size_full()
             .min_w_0()
-            .child(DataTable::new(state))
+            .border_1()
+            .border_color(gpui_component::Theme::global(cx).border)
+            .child(DataTable::new(state).bordered(false))
             .into_any_element()
     }
 }
