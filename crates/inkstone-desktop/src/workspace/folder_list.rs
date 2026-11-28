@@ -2,7 +2,7 @@
 use super::*;
 use gpui_component::{
     menu::{ContextMenuExt, PopupMenuItem},
-    table::{Column, DataTable, TableDelegate, TableState},
+    table::{Column, DataTable, TableDelegate, TableEvent, TableState},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -272,21 +272,12 @@ impl TableDelegate for FolderTable {
         &mut self,
         row: usize,
         _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
+        _: &mut Context<TableState<Self>>,
     ) -> Stateful<Div> {
-        let workspace = self.workspace.clone();
-        let path = workspace
-            .upgrade()
-            .and_then(|w| self.files(w.read(cx)).get(row).cloned());
         div()
             .id(("folder-file", row))
             .debug_selector(move || format!("folder-file-{row}").into())
-            .when_some(path, |tr, path| {
-                tr.cursor_pointer().on_click(move |_, window, cx| {
-                    let _ =
-                        workspace.update(cx, |w, cx| w.open_tree_file(path.clone(), window, cx));
-                })
-            })
+            .cursor_pointer()
     }
 
     fn move_column(
@@ -307,6 +298,36 @@ impl TableDelegate for FolderTable {
 }
 
 impl Workspace {
+    pub(super) fn selected_file_info(&self, cx: &App) -> Option<AnyElement> {
+        if !self.showing_folder_list() {
+            return None;
+        }
+        let table = self.folder_metadata.table.as_ref()?.read(cx);
+        let delegate = table.delegate();
+        if self.ui.tree_active.as_ref().cloned().unwrap_or_default() != delegate.folder {
+            return None;
+        }
+        let path = delegate.files(self).get(table.selected_row()?)?;
+        Some(
+            div()
+                .debug_selector(|| "selected-file-info".into())
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(path.file_name()?.to_string_lossy().into_owned())
+                .child(format!("路径：{}", path.display()))
+                .children(
+                    self.folder_metadata
+                        .rows
+                        .get(path)
+                        .into_iter()
+                        .flatten()
+                        .map(|(key, value)| div().child(format!("{}：{value}", label(key)))),
+                )
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn folder_file_list(
         &mut self,
         window: &mut Window,
@@ -339,11 +360,28 @@ impl Workspace {
                 columns: columns.clone(),
                 weights: self.ui.prefs.folder_column_weights.clone(),
             };
-            cx.new(|cx| {
-                TableState::new(delegate, window, cx)
-                    .row_selectable(false)
-                    .col_selectable(false)
-            })
+            let table = cx.new(|cx| TableState::new(delegate, window, cx).col_selectable(false));
+            cx.subscribe_in(
+                &table,
+                window,
+                |this, table, event, window, cx| match event {
+                    TableEvent::SelectRow(_) => {
+                        this.ui.right_mode = 4;
+                        this.ui.prefs.right_open = true;
+                        cx.notify();
+                    }
+                    TableEvent::DoubleClickedRow(row) => {
+                        if let Some(path) = table.read(cx).delegate().files(this).get(*row).cloned()
+                        {
+                            this.open_tree_file(path, window, cx);
+                        }
+                    }
+                    TableEvent::ClearSelection => cx.notify(),
+                    _ => {}
+                },
+            )
+            .detach();
+            table
         });
         if state.read(cx).delegate().columns != *columns {
             state.update(cx, |state, cx| {

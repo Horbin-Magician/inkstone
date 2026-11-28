@@ -50,7 +50,32 @@ fn expanded_folder_list_opens_files_and_existing_tabs(cx: &mut TestAppContext) {
             );
         })
         .unwrap();
+    click("folder-file-1", &mut visual);
     click("folder-file-0", &mut visual);
+    handle
+        .update(&mut visual, |w, _, _| {
+            assert!(w.showing_folder_list());
+            assert_eq!(w.tabs.len(), 1);
+            assert_eq!(w.ui.right_mode, 4);
+            assert!(w.ui.prefs.right_open);
+        })
+        .unwrap();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(visual.debug_bounds("selected-file-info").is_some());
+    let position = visual.debug_bounds("folder-file-0").unwrap().center();
+    visual.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        click_count: 2,
+        ..Default::default()
+    });
+    visual.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        click_count: 2,
+        ..Default::default()
+    });
+    visual.run_until_parked();
     handle
         .update(&mut visual, |w, _, cx| {
             assert_eq!(w.active, Some(1));

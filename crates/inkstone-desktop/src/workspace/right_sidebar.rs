@@ -607,7 +607,8 @@ impl Workspace {
                         }))
                     })
                     .when(self.ui.right_mode == 4, |s| {
-                        s.children(property_error)
+                        s.children(self.selected_file_info(cx))
+                            .children(property_error)
                             .children(properties.iter().enumerate().map(|(i, p)| {
                                 let name = p.name.clone();
                                 let value = p.value.clone();
