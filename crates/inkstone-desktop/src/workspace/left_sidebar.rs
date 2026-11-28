@@ -727,7 +727,7 @@ impl Workspace {
                     s.child(
                         Button::new("folder-list-root")
                             .ghost()
-                            .label("笔记库根目录")
+                            .label("全部文件")
                             .selected(
                                 self.ui
                                     .tree_active
