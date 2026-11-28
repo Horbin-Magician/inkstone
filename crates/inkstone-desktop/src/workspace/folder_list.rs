@@ -1,7 +1,6 @@
 //! Configurable columns for the expanded folder view.
 use super::*;
 use gpui_component::{
-    button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
     table::{Column, DataTable, TableDelegate, TableState},
 };
@@ -236,16 +235,10 @@ impl Workspace {
                 Metadata::load(folder.clone(), files, self.index.clone(), vault, cx);
         }
         let columns = &self.ui.prefs.folder_columns;
-        let title = if folder.as_os_str().is_empty() {
-            "笔记库根目录".to_owned()
-        } else {
-            folder.display().to_string()
-        };
-        let chooser = Button::new("folder-columns")
-            .ghost()
-            .label("显示列")
+        let colors = crate::theme::palette(self.ui.prefs.light);
+        let chooser = super::ui::tool("folder-columns", "columns", "显示列")
             .debug_selector(|| "folder-columns".into())
-            .dropdown_menu({
+            .dropdown_menu_with_anchor(gpui::Anchor::TopRight, {
                 let weak = cx.weak_entity();
                 move |mut menu, _, cx| {
                     let Some(workspace) = weak.upgrade() else {
@@ -311,25 +304,25 @@ impl Workspace {
         let table = DataTable::new(state);
         div()
             .flex()
-            .flex_col()
             .size_full()
             .min_w_0()
             .p_4()
-            .gap_2()
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(title),
-                    )
+                    .debug_selector(|| "folder-table".into())
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(table),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .h(px(32.))
+                    .border_b_1()
+                    .border_color(colors.border)
                     .child(chooser),
             )
-            .child(div().flex_1().min_h_0().child(table))
             .into_any_element()
     }
 }
@@ -393,6 +386,10 @@ mod tests {
                     .bounds()
             })
         });
+        let chooser = visual.debug_bounds("folder-columns").unwrap();
+        let table = visual.debug_bounds("folder-table").unwrap();
+        assert_eq!(chooser.left(), table.right());
+        assert!(chooser.top() <= first.center().y && first.center().y <= chooser.bottom());
         let from = second.center();
         let to = point(first.left() + px(12.), first.center().y);
         visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());

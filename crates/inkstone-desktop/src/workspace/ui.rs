@@ -748,6 +748,7 @@ pub(super) fn icon(name: &str) -> Icon {
         "trash" => Some("M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"),
         "history" => Some("M3 3v6h6M3 9a9 9 0 1 1 0 6M12 7v5l3 2"),
         "code" => Some("m8 5-7 7 7 7m8-14 7 7-7 7"),
+        "columns" => Some("M3 4h18v16H3zM9 4v16M15 4v16"),
         "split-horizontal" => Some("M3 3h18v18H3zM12 3v18"),
         "split-vertical" => Some("M3 3h18v18H3zM3 12h18"),
         "text" => Some("M4 5h16M4 10h10M4 15h16M4 20h10"),
