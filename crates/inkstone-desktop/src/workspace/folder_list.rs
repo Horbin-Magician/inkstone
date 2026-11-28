@@ -7,9 +7,16 @@ use gpui_component::{
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
+struct FileMetadata {
+    cells: BTreeMap<String, String>,
+    properties: Vec<inkstone_core::properties::Property>,
+    error: Option<String>,
+}
+
+#[derive(Default)]
 pub(super) struct Metadata {
     index: std::sync::Weak<Index>,
-    rows: BTreeMap<PathBuf, BTreeMap<String, String>>,
+    rows: BTreeMap<PathBuf, FileMetadata>,
     keys: BTreeSet<String>,
     task: Option<Task<()>>,
     table: Option<Entity<TableState<FolderTable>>>,
@@ -47,30 +54,32 @@ impl Metadata {
             let mut complete = index.errors.is_empty();
             for path in files {
                 let attachment;
+                let mut row = FileMetadata::default();
                 let source = if let Some(note) = index.notes.get(&path) {
                     Some(note.text.as_str())
                 } else if let Ok(full) = vault.file_path(&path) {
                     attachment = attachment_properties::AttachmentProperties::open(&full);
-                    complete &= attachment.source.is_ok();
+                    row.error = attachment.source.as_ref().err().cloned();
+                    complete &= row.error.is_none();
                     attachment.text()
                 } else {
                     complete = false;
                     None
                 };
-                let mut row = BTreeMap::new();
-                for prop in inkstone_core::properties::parse(source.unwrap_or_default()) {
+                row.properties = inkstone_core::properties::parse(source.unwrap_or_default());
+                for prop in &row.properties {
                     if prop.name.is_empty() {
                         continue;
                     }
                     keys.insert(prop.name.clone());
-                    row.insert(
-                        prop.name,
+                    row.cells.insert(
+                        prop.name.clone(),
                         serde_json::from_str(&prop.value)
                             .map(display_value)
-                            .unwrap_or(prop.value),
+                            .unwrap_or_else(|_| prop.value.clone()),
                     );
                 }
-                if !row.is_empty() {
+                if !row.properties.is_empty() || row.error.is_some() {
                     rows.insert(path, row);
                 }
             }
@@ -317,7 +326,7 @@ impl TableDelegate for FolderTable {
         let value = self.workspace.upgrade().and_then(|w| {
             let w = w.read(cx);
             let path = self.files(w).get(row)?;
-            let metadata = w.folder_metadata.rows.get(path);
+            let metadata = w.folder_metadata.rows.get(path).map(|row| &row.cells);
             let has_visible_field = |key: &String| {
                 key.is_empty()
                     || metadata
@@ -380,7 +389,7 @@ impl TableDelegate for FolderTable {
 }
 
 impl Workspace {
-    pub(super) fn selected_file_info(&self, cx: &App) -> Option<AnyElement> {
+    pub(super) fn selected_folder_file(&self, cx: &App) -> Option<&std::path::Path> {
         if !self.showing_folder_list() {
             return None;
         }
@@ -389,25 +398,23 @@ impl Workspace {
         if self.ui.tree_active.as_ref().cloned().unwrap_or_default() != delegate.folder {
             return None;
         }
-        let path = delegate.files(self).get(table.selected_row()?)?;
-        Some(
-            div()
-                .debug_selector(|| "selected-file-info".into())
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(path.file_name()?.to_string_lossy().into_owned())
-                .child(format!("路径：{}", path.display()))
-                .children(
-                    self.folder_metadata
-                        .rows
-                        .get(path)
-                        .into_iter()
-                        .flatten()
-                        .map(|(key, value)| div().child(format!("{}：{value}", label(key)))),
-                )
-                .into_any_element(),
-        )
+        delegate
+            .files(self)
+            .get(table.selected_row()?)
+            .map(PathBuf::as_path)
+    }
+
+    pub(super) fn folder_properties(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<&[inkstone_core::properties::Property], &str> {
+        match self.folder_metadata.rows.get(path) {
+            Some(row) => match &row.error {
+                Some(error) => Err(error),
+                None => Ok(&row.properties),
+            },
+            None => Ok(&[]),
+        }
     }
 
     pub(super) fn folder_file_list(
@@ -521,10 +528,10 @@ mod tests {
         handle
             .update(&mut visual, |w, _, _| {
                 let rows = &w.folder_metadata.rows;
-                assert_eq!(rows[Path::new("note.md")]["title"], "笔记标题");
-                assert_eq!(rows[Path::new("paper.pdf")]["authors"], "Alice、Bob");
-                assert_eq!(rows[Path::new("paper.pdf")]["year"], "2025");
-                assert_eq!(rows[Path::new("paper.pdf")]["publication"], "期刊");
+                assert_eq!(rows[Path::new("note.md")].cells["title"], "笔记标题");
+                assert_eq!(rows[Path::new("paper.pdf")].cells["authors"], "Alice、Bob");
+                assert_eq!(rows[Path::new("paper.pdf")].cells["year"], "2025");
+                assert_eq!(rows[Path::new("paper.pdf")].cells["publication"], "期刊");
                 assert!(w.folder_metadata.keys.contains("status"));
                 assert!(!w.ui.prefs.folder_columns.iter().any(|key| key == "123"));
             })

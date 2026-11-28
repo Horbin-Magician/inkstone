@@ -289,20 +289,35 @@ impl Workspace {
             .active
             .and_then(|i| self.tabs.get(i))
             .and_then(|t| t.attachment_properties.as_ref());
-        let property_error = attachment.and_then(|a| a.source.as_ref().err()).cloned();
-        let can_edit_properties =
-            pane.is_some() || attachment.is_some() && property_error.is_none();
-        let properties = pane
-            .as_ref()
-            .filter(|_| self.ui.right_mode == 4)
-            .map(|p| p.update(cx, |pane, cx| pane.properties(cx).to_vec()))
-            .or_else(|| {
+        let folder_list = self.showing_folder_list();
+        let selected_file = self.selected_folder_file(cx).map(ToOwned::to_owned);
+        let (properties, property_error) = if self.ui.right_mode != 4 {
+            (Vec::new(), None)
+        } else if folder_list {
+            match selected_file
+                .as_deref()
+                .map(|path| self.folder_properties(path))
+            {
+                Some(Ok(properties)) => (properties.to_vec(), None),
+                Some(Err(error)) => (Vec::new(), Some(error.to_owned())),
+                None => (Vec::new(), None),
+            }
+        } else if let Some(pane) = &pane {
+            (
+                pane.update(cx, |pane, cx| pane.properties(cx).to_vec()),
+                None,
+            )
+        } else {
+            (
                 attachment
-                    .filter(|_| self.ui.right_mode == 4)?
-                    .text()
+                    .and_then(|a| a.text())
                     .map(inkstone_core::properties::parse)
-            })
-            .unwrap_or_default();
+                    .unwrap_or_default(),
+                attachment.and_then(|a| a.source.as_ref().err()).cloned(),
+            )
+        };
+        let can_edit_properties =
+            !folder_list && property_error.is_none() && (pane.is_some() || attachment.is_some());
         let tab_path = self
             .active
             .and_then(|i| self.tabs.get(i))
@@ -608,9 +623,10 @@ impl Workspace {
                     })
                     .when(self.ui.right_mode == 4, |s| {
                         let colors = crate::theme::palette(self.ui.prefs.light);
-                        let file_info = self.selected_file_info(cx);
-                        let no_file =
-                            file_info.is_none() && !can_edit_properties && property_error.is_none();
+
+                        let no_file = selected_file.is_none()
+                            && !can_edit_properties
+                            && property_error.is_none();
                         s.child(
                             div()
                                 .flex()
@@ -636,27 +652,48 @@ impl Workspace {
                                     )
                                 }),
                         )
-                        .children(file_info)
+                        .children(selected_file.as_ref().map(|path| {
+                            div()
+                                .debug_selector(|| "selected-file-info".into())
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .px_2()
+                                .py_2()
+                                .text_size(px(MIN_UI_FONT_SIZE))
+                                .child(
+                                    div().font_weight(FontWeight::SEMIBOLD).child(
+                                        path.file_name()
+                                            .unwrap_or_default()
+                                            .to_string_lossy()
+                                            .into_owned(),
+                                    ),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(colors.muted)
+                                        .overflow_hidden()
+                                        .child(format!("路径：{}", path.display())),
+                                )
+                        }))
                         .children(
                             property_error
-                                .map(|error| div().text_color(colors.danger).child(error)),
+                                .as_ref()
+                                .map(|error| div().text_color(colors.danger).child(error.clone())),
                         )
-                        .when(
-                            no_file || (can_edit_properties && properties.is_empty()),
-                            |s| {
-                                s.child(
-                                    div()
-                                        .py_2()
-                                        .text_size(px(MIN_UI_FONT_SIZE))
-                                        .text_color(colors.muted)
-                                        .child(if no_file {
-                                            "选择文件以查看属性"
-                                        } else {
-                                            "暂无文件属性"
-                                        }),
-                                )
-                            },
-                        )
+                        .when(property_error.is_none() && properties.is_empty(), |s| {
+                            s.child(
+                                div()
+                                    .py_2()
+                                    .text_size(px(MIN_UI_FONT_SIZE))
+                                    .text_color(colors.muted)
+                                    .child(if no_file {
+                                        "选择文件以查看属性"
+                                    } else {
+                                        "暂无文件属性"
+                                    }),
+                            )
+                        })
                         .children(properties.iter().enumerate().map(|(i, p)| {
                             let name = p.name.clone();
                             let value = p.value.clone();
@@ -699,8 +736,6 @@ impl Workspace {
                                 .py_2()
                                 .rounded(px(6.))
                                 .text_size(px(MIN_UI_FONT_SIZE))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(colors.hover))
                                 .child(
                                     div()
                                         .flex()
@@ -726,9 +761,13 @@ impl Workspace {
                                             display
                                         }),
                                 )
-                                .on_click(cx.listener(move |this, _, w, cx| {
-                                    this.edit_property(&name, &value, w, cx)
-                                }))
+                                .when(can_edit_properties, |row| {
+                                    row.cursor_pointer()
+                                        .hover(move |s| s.bg(colors.hover))
+                                        .on_click(cx.listener(move |this, _, w, cx| {
+                                            this.edit_property(&name, &value, w, cx)
+                                        }))
+                                })
                         }))
                     }),
             )

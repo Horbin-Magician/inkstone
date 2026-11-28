@@ -15,6 +15,11 @@ fn expanded_folder_list_opens_files_and_existing_tabs(cx: &mut TestAppContext) {
     ] {
         std::fs::write(root.path().join(path), path).unwrap();
     }
+    std::fs::write(
+        root.path().join("folder/note10.md"),
+        "---\nstatus: 草稿\n---\n",
+    )
+    .unwrap();
     let handle = cx.add_window(Workspace::new);
     handle
         .update(cx, |w, window, cx| {
@@ -72,6 +77,8 @@ fn expanded_folder_list_opens_files_and_existing_tabs(cx: &mut TestAppContext) {
         .unwrap();
     click("tree-name-0", &mut visual);
     click("folder-file-1", &mut visual);
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(visual.debug_bounds("property-row-0").is_some());
     click("folder-file-0", &mut visual);
     handle
         .update(&mut visual, |w, _, _| {
@@ -83,6 +90,7 @@ fn expanded_folder_list_opens_files_and_existing_tabs(cx: &mut TestAppContext) {
         .unwrap();
     visual.update(|window, cx| window.draw(cx).clear(cx));
     assert!(visual.debug_bounds("selected-file-info").is_some());
+    assert!(visual.debug_bounds("property-row-0").is_none());
     let position = visual.debug_bounds("folder-file-0").unwrap().center();
     visual.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
