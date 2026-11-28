@@ -31,6 +31,11 @@ pub trait TableDelegate: Sized + 'static {
         false
     }
 
+    /// Horizontal space reserved by the delegate outside the scrolling columns.
+    fn reserved_column_space(&self) -> Pixels {
+        Pixels::ZERO
+    }
+
     /// Optional saved share of the space above column minima. Zero keeps a column at its minimum.
     fn column_fill_weight(&self, col_ix: usize) -> Option<f32> {
         None

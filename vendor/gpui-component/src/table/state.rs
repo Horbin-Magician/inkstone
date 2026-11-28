@@ -730,7 +730,8 @@ where
             return;
         }
         let minimum: Pixels = self.col_groups.iter().map(|g| g.column.min_width).sum();
-        let extra = (self.bounds.size.width - minimum).max(px(0.));
+        let extra =
+            (self.bounds.size.width - self.delegate.reserved_column_space() - minimum).max(px(0.));
         let weight: f32 = self.col_groups.iter().map(|g| g.fill_weight).sum();
         let mut cumulative_weight = 0.;
         let mut previous_edge = px(0.);

@@ -485,7 +485,8 @@ impl Workspace {
                                         }
                                     });
                                 }),
-                        ),
+                        )
+                        .when(!folder, |row| row.child(ui::file_type_indicator(&path))),
                 )
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();

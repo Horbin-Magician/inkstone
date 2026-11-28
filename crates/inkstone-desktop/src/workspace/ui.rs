@@ -719,6 +719,34 @@ impl Workspace {
 
 pub(super) const ICON_SIZE: f32 = 18.;
 
+pub(super) fn file_type_indicator(path: &std::path::Path) -> AnyElement {
+    use inkstone_core::vault::attachments::{Kind, kind};
+
+    let (label, symbol) = if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+    {
+        ("Markdown", "file-markdown")
+    } else {
+        match kind(path) {
+            Kind::Pdf => ("PDF", "file-pdf"),
+            Kind::Image => ("图片", "file-image"),
+            Kind::Media | Kind::Other => {
+                return div().flex_shrink_0().child("其他").into_any_element();
+            }
+        }
+    };
+    div()
+        .id("file-type")
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .aria_label(label)
+        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .child(icon(symbol))
+        .into_any_element()
+}
+
 pub(super) fn icon(name: &str) -> Icon {
     if matches!(
         name,
@@ -770,6 +798,11 @@ pub(super) fn icon(name: &str) -> Icon {
             "M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3",
         ),
         "x" => Some("M6 6l12 12M18 6 6 18"),
+        "file-markdown" => Some("M2 5h20v14H2zM5 15V9l3 3 3-3v6M17 9v6m-3-3 3 3 3-3"),
+        "file-pdf" => {
+            Some("M14 2H5v20h14V7zM14 2v5h5M7 18c3-2 6-10 4-10-2 0 2 9 6 7 2-2-8-2-10 3z")
+        }
+        "file-image" => Some("M3 3h18v18H3zM3 17l5-5 4 4 4-6 5 6M9 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"),
         "file-plus" => Some(
             "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M12 11v7M8.5 14.5h7",
         ),

@@ -36,7 +36,7 @@ pub struct Inventory {
     pub entries: Vec<Attachment>,
     pub unreadable: usize,
 }
-fn kind(path: &Path) -> Kind {
+pub fn kind(path: &Path) -> Kind {
     match path
         .extension()
         .unwrap_or_default()

@@ -110,6 +110,20 @@ fn column_sizes(key: &str) -> (f32, f32) {
 
 const FILE_LIST_INSET: f32 = 6.;
 
+const FILE_TYPE_WIDTH: f32 = 56.;
+
+fn file_type_cell() -> Div {
+    div()
+        .absolute()
+        .right_0()
+        .top_0()
+        .bottom_0()
+        .w(px(FILE_TYPE_WIDTH))
+        .flex()
+        .items_center()
+        .justify_center()
+}
+
 struct FolderTable {
     workspace: WeakEntity<Workspace>,
     folder: PathBuf,
@@ -152,6 +166,10 @@ impl TableDelegate for FolderTable {
         true
     }
 
+    fn reserved_column_space(&self) -> Pixels {
+        px(FILE_TYPE_WIDTH)
+    }
+
     fn column_fill_weight(&self, col: usize) -> Option<f32> {
         self.weights.get(&self.columns[col]).copied()
     }
@@ -190,6 +208,8 @@ impl TableDelegate for FolderTable {
         div()
             .id("header")
             .relative()
+            .pr(px(FILE_TYPE_WIDTH))
+            .child(file_type_cell().child("类型"))
             .child(
                 div()
                     .absolute()
@@ -261,10 +281,17 @@ impl TableDelegate for FolderTable {
         let value = self.workspace.upgrade().and_then(|w| {
             let w = w.read(cx);
             let path = self.files(w).get(row)?;
-            if key.is_empty() {
+            let metadata = w.folder_metadata.rows.get(path);
+            let has_visible_field = |key: &String| {
+                key.is_empty()
+                    || metadata
+                        .and_then(|fields| fields.get(key))
+                        .is_some_and(|value| !value.trim().is_empty())
+            };
+            if key.is_empty() || (col == 0 && !self.columns.iter().any(has_visible_field)) {
                 Some(path.file_name()?.to_string_lossy().into_owned())
             } else {
-                w.folder_metadata.rows.get(path)?.get(key).cloned()
+                metadata?.get(key).cloned()
             }
         });
         div().truncate().child(value.unwrap_or_default())
@@ -276,7 +303,19 @@ impl TableDelegate for FolderTable {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> Stateful<Div> {
+        let indicator = self.workspace.upgrade().and_then(|w| {
+            self.files(w.read(cx))
+                .get(row)
+                .map(|path| ui::file_type_indicator(path))
+        });
         div()
+            .relative()
+            .pr(px(FILE_TYPE_WIDTH))
+            .children(indicator.map(|icon| {
+                file_type_cell()
+                    .debug_selector(move || format!("folder-type-{row}").into())
+                    .child(icon)
+            }))
             .id(("folder-file", row))
             .debug_selector(move || format!("folder-file-{row}").into())
             .cursor_pointer()
@@ -478,7 +517,9 @@ mod tests {
         assert_eq!(table.left(), pane.left());
         assert_eq!(table.right(), pane.right());
         assert_eq!(table.bottom(), pane.bottom());
-        assert!((last.right() + px(FILE_LIST_INSET) - table.right()).abs() <= px(1.));
+        assert!(
+            (last.right() + px(FILE_LIST_INSET + FILE_TYPE_WIDTH) - table.right()).abs() <= px(1.)
+        );
         let divider = point(first.right() - px(1.), first.center().y);
         visual.simulate_mouse_down(divider, MouseButton::Left, Modifiers::default());
         for dx in [8., 32.] {
@@ -498,7 +539,9 @@ mod tests {
         let [resized, second, _, _, last] = headers(&mut visual);
         assert!(resized.right() > first.right());
         assert!((second.right() - original_second.right()).abs() <= px(1.));
-        assert!((last.right() + px(FILE_LIST_INSET) - table.right()).abs() <= px(1.));
+        assert!(
+            (last.right() + px(FILE_LIST_INSET + FILE_TYPE_WIDTH) - table.right()).abs() <= px(1.)
+        );
         let saved = inkstone_core::preferences::Preferences::load(
             &root.path().join(".inkstone-workspace.json"),
         );
@@ -584,14 +627,20 @@ mod tests {
             })
             .unwrap();
         let current = headers(&mut visual);
-        assert!((current[4].right() + px(FILE_LIST_INSET) - table.right()).abs() <= px(1.));
+        assert!(
+            (current[4].right() + px(FILE_LIST_INSET + FILE_TYPE_WIDTH) - table.right()).abs()
+                <= px(1.)
+        );
         visual.simulate_resize(size(px(1600.), px(800.)));
         visual.run_until_parked();
         visual.update(|window, cx| window.draw(cx).clear(cx));
         let wider = visual.debug_bounds("folder-table").unwrap();
         assert!(wider.size.width > table.size.width);
         assert!(
-            (headers(&mut visual)[4].right() + px(FILE_LIST_INSET) - wider.right()).abs() <= px(1.)
+            (headers(&mut visual)[4].right() + px(FILE_LIST_INSET + FILE_TYPE_WIDTH)
+                - wider.right())
+            .abs()
+                <= px(1.)
         );
 
         handle
@@ -604,6 +653,8 @@ mod tests {
             .unwrap();
         visual.run_until_parked();
         visual.update(|window, cx| window.draw(cx).clear(cx));
+        let indicator = visual.debug_bounds("folder-type-0").unwrap();
+        assert!((indicator.right() + px(FILE_LIST_INSET) - wider.right()).abs() <= px(1.));
         assert_eq!(
             headers(&mut visual).map(|h| h.size.width),
             [128., 96., 80., 96., 96.].map(px)
