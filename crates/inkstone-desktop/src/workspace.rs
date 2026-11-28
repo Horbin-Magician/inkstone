@@ -5,6 +5,7 @@ mod file_drop;
 mod file_sync;
 mod file_writes;
 mod focus_reveal;
+mod folder_list;
 mod history_catalog;
 mod left_sidebar;
 mod links;
@@ -168,6 +169,7 @@ pub struct Workspace {
     refreshing: bool,
     recoveries: Vec<RecoverySummary>,
     recoveries_loading: bool,
+    folder_metadata: folder_list::Metadata,
     index: Arc<Index>,
     link_paths: std::collections::HashMap<PathBuf, Arc<Vec<crate::editor_links::CompletionPath>>>,
     link_paths_key: Option<(Arc<Index>, inkstone_core::locations::LinkFormat, bool)>,

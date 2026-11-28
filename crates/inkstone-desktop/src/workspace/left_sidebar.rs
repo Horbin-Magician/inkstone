@@ -55,6 +55,7 @@ impl DraggedFile {
 impl Workspace {
     pub(super) fn leave_folder_list(&mut self, cx: &mut Context<Self>) {
         if self.ui.folder_files.take().is_some() {
+            self.folder_metadata = Default::default();
             self.ui.tree_active = None;
             self.ui.last_revealed_file = None;
             self.rebuild_sorted_tree(cx);
@@ -110,78 +111,6 @@ impl Workspace {
             self.run_search(cx);
         }
         cx.notify();
-    }
-
-    pub(super) fn folder_file_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        let folder = self.ui.tree_active.clone().unwrap_or_default();
-        let title = if folder.as_os_str().is_empty() {
-            "笔记库根目录".to_owned()
-        } else {
-            folder.display().to_string()
-        };
-        let count = self
-            .ui
-            .folder_files
-            .as_ref()
-            .and_then(|folders| folders.get(&folder))
-            .map_or(0, Vec::len);
-        let colors = crate::theme::palette(self.ui.prefs.light);
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .p_4()
-            .gap_2()
-            .child(
-                div()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(title),
-            )
-            .when(count == 0, |s| {
-                s.child(div().text_color(colors.muted).child("此文件夹中没有文件"))
-            })
-            .when(count > 0, |s| {
-                s.child(
-                    uniform_list(
-                        SharedString::from(format!("folder-files-{}", folder.display())),
-                        count,
-                        cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                            let files = this
-                                .ui
-                                .folder_files
-                                .as_ref()
-                                .and_then(|folders| folders.get(&folder));
-                            range
-                                .filter_map(|i| {
-                                    let path = files?.get(i)?.clone();
-                                    let name = path.file_name()?.to_string_lossy().into_owned();
-                                    Some(
-                                        div()
-                                            .id(("folder-file", i))
-                                            .debug_selector(move || {
-                                                format!("folder-file-{i}").into()
-                                            })
-                                            .flex()
-                                            .items_center()
-                                            .px_2()
-                                            .h(px(32.))
-                                            .rounded_md()
-                                            .cursor_pointer()
-                                            .hover(move |s| s.bg(colors.hover))
-                                            .child(div().truncate().child(name))
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.open_tree_file(path.clone(), window, cx)
-                                            })),
-                                    )
-                                })
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .flex_1(),
-                )
-            })
-            .into_any_element()
     }
 
     fn activate_tree_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {

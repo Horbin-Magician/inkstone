@@ -160,6 +160,8 @@ pub struct Preferences {
     pub search_descending: bool,
     pub left_width: f32,
     pub right_width: f32,
+    /// Visible folder columns in display order. The empty key denotes the filename.
+    pub folder_columns: Vec<String>,
     pub sort_descending: bool,
     pub sort_by: crate::file_order::SortBy,
     pub bookmarks: Vec<PathBuf>,
@@ -226,6 +228,9 @@ impl Default for Preferences {
             search_descending: false,
             left_width: 250.,
             right_width: 260.,
+            folder_columns: ["", "title", "authors", "year", "publication"]
+                .map(str::to_owned)
+                .to_vec(),
             sort_descending: false,
             sort_by: Default::default(),
             bookmarks: vec![],

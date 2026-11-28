@@ -720,6 +720,7 @@ impl Workspace {
                     .ok_or("当前文件无法保存属性。")?
                     .save(text)
                     .map_err(|e| e.to_string())?;
+                self.folder_metadata = Default::default();
             }
             Ok(())
         });

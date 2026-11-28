@@ -72,6 +72,7 @@ impl Workspace {
                     != Some(&result.source)
                 {
                     result.properties.save(result.source)?;
+                    this.folder_metadata = Default::default();
 
                     for tab in this
                         .tabs

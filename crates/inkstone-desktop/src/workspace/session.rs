@@ -136,6 +136,7 @@ impl Workspace {
             refreshing: false,
             recoveries: vec![],
             recoveries_loading: false,
+            folder_metadata: Default::default(),
             index: Arc::new(Index::default()),
             link_paths: Default::default(),
             link_paths_key: None,
