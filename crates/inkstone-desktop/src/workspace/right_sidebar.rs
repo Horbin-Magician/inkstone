@@ -607,97 +607,129 @@ impl Workspace {
                         }))
                     })
                     .when(self.ui.right_mode == 4, |s| {
-                        s.children(self.selected_file_info(cx))
-                            .children(property_error)
-                            .children(properties.iter().enumerate().map(|(i, p)| {
-                                let name = p.name.clone();
-                                let value = p.value.clone();
-                                let kind = self
-                                    .ui
-                                    .prefs
-                                    .property_types
-                                    .get(&name.to_lowercase())
-                                    .copied()
-                                    .unwrap_or_else(|| {
-                                        inkstone_core::properties::Kind::infer(&value)
-                                    });
-                                let symbol = match kind {
-                                    inkstone_core::properties::Kind::Number => "hash",
-                                    inkstone_core::properties::Kind::Checkbox => "check-square",
-                                    inkstone_core::properties::Kind::Date
-                                    | inkstone_core::properties::Kind::DateTime => "calendar",
-                                    inkstone_core::properties::Kind::List => "list",
-                                    _ => "text",
-                                };
-                                let display =
-                                    match serde_json::from_str::<serde_json::Value>(&value) {
-                                        Ok(serde_json::Value::String(text)) => text,
-                                        Ok(serde_json::Value::Null) => String::new(),
-                                        Ok(serde_json::Value::Array(items)) => items
-                                            .iter()
-                                            .map(|item| {
-                                                item.as_str()
-                                                    .map(str::to_owned)
-                                                    .unwrap_or_else(|| item.to_string())
-                                            })
-                                            .collect::<Vec<_>>()
-                                            .join(", "),
-                                        _ => value.clone(),
-                                    };
-                                let colors = crate::theme::palette(self.ui.prefs.light);
-                                div()
-                                    .id(("property", i))
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .min_h(px(34.))
-                                    .px_2p5()
-                                    .py_1()
-                                    .rounded(px(6.))
-                                    .text_size(px(MIN_UI_FONT_SIZE))
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(colors.hover))
-                                    .child(icon(symbol).size(px(15.)).text_color(colors.muted))
-                                    .child(
-                                        div()
-                                            .w(px(100.))
-                                            .flex_shrink_0()
-                                            .truncate()
-                                            .text_color(colors.muted)
-                                            .child(name.clone()),
-                                    )
-                                    .child(div().flex_1().min_w_0().truncate().child(display))
-                                    .on_click(cx.listener(move |this, _, w, cx| {
-                                        this.edit_property(&name, &value, w, cx)
-                                    }))
-                            }))
-                            .when(can_edit_properties, |s| {
-                                s.child(
-                                    Button::new("new-property")
-                                        .ghost()
-                                        .w_full()
-                                        .justify_start()
-                                        .h(px(34.))
-                                        .accessibility_label("添加文件属性")
-                                        .child(
-                                            div()
-                                                .w_full()
-                                                .flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .text_size(px(MIN_UI_FONT_SIZE))
-                                                .text_color(
-                                                    crate::theme::palette(self.ui.prefs.light)
-                                                        .muted,
-                                                )
-                                                .child(icon("plus"))
-                                                .child("添加文件属性"),
-                                        )
-                                        .on_click(cx.listener(|this, _, w, cx| {
-                                            this.edit_property("", "", w, cx)
-                                        })),
+                        let colors = crate::theme::palette(self.ui.prefs.light);
+                        let file_info = self.selected_file_info(cx);
+                        let no_file =
+                            file_info.is_none() && !can_edit_properties && property_error.is_none();
+                        s.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .min_h(px(30.))
+                                .mb_2()
+                                .border_b_1()
+                                .border_color(colors.border)
+                                .child(
+                                    div()
+                                        .text_size(px(MIN_UI_FONT_SIZE))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("文件属性"),
                                 )
-                            })
+                                .when(can_edit_properties, |header| {
+                                    header.child(
+                                        tool("new-property", "plus", "添加文件属性").on_click(
+                                            cx.listener(|this, _, w, cx| {
+                                                this.edit_property("", "", w, cx)
+                                            }),
+                                        ),
+                                    )
+                                }),
+                        )
+                        .children(file_info)
+                        .children(
+                            property_error
+                                .map(|error| div().text_color(colors.danger).child(error)),
+                        )
+                        .when(
+                            no_file || (can_edit_properties && properties.is_empty()),
+                            |s| {
+                                s.child(
+                                    div()
+                                        .py_2()
+                                        .text_size(px(MIN_UI_FONT_SIZE))
+                                        .text_color(colors.muted)
+                                        .child(if no_file {
+                                            "选择文件以查看属性"
+                                        } else {
+                                            "暂无文件属性"
+                                        }),
+                                )
+                            },
+                        )
+                        .children(properties.iter().enumerate().map(|(i, p)| {
+                            let name = p.name.clone();
+                            let value = p.value.clone();
+                            let kind = self
+                                .ui
+                                .prefs
+                                .property_types
+                                .get(&name.to_lowercase())
+                                .copied()
+                                .unwrap_or_else(|| inkstone_core::properties::Kind::infer(&value));
+                            let symbol = match kind {
+                                inkstone_core::properties::Kind::Number => "hash",
+                                inkstone_core::properties::Kind::Checkbox => "check-square",
+                                inkstone_core::properties::Kind::Date
+                                | inkstone_core::properties::Kind::DateTime => "calendar",
+                                inkstone_core::properties::Kind::List => "list",
+                                _ => "text",
+                            };
+                            let display = match serde_json::from_str::<serde_json::Value>(&value) {
+                                Ok(serde_json::Value::String(text)) => text,
+                                Ok(serde_json::Value::Null) => String::new(),
+                                Ok(serde_json::Value::Array(items)) => items
+                                    .iter()
+                                    .map(|item| {
+                                        item.as_str()
+                                            .map(str::to_owned)
+                                            .unwrap_or_else(|| item.to_string())
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(", "),
+                                _ => value.clone(),
+                            };
+                            div()
+                                .id(("property", i))
+                                .debug_selector(move || format!("property-row-{i}"))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .px_2()
+                                .py_2()
+                                .rounded(px(6.))
+                                .text_size(px(MIN_UI_FONT_SIZE))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(colors.hover))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .text_color(colors.muted)
+                                        .child(icon(symbol).size(px(14.)))
+                                        .child(div().min_w_0().truncate().child(name.clone())),
+                                )
+                                .child(
+                                    div()
+                                        .pl(px(22.))
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_color(if display.is_empty() {
+                                            colors.muted
+                                        } else {
+                                            colors.foreground
+                                        })
+                                        .child(if display.is_empty() {
+                                            "未填写".to_owned()
+                                        } else {
+                                            display
+                                        }),
+                                )
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    this.edit_property(&name, &value, w, cx)
+                                }))
+                        }))
                     }),
             )
             .into_any_element()
@@ -770,6 +802,42 @@ impl Workspace {
 mod outline_tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[gpui::test]
+    fn property_values_wrap_inside_a_narrow_sidebar(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let handle = cx.add_window(Workspace::new);
+        handle
+            .update(cx, |w, window, cx| {
+                w.startup_pending = false;
+                w.ui.prefs.right_open = true;
+                w.ui.prefs.right_width = 208.;
+                w.ui.right_mode = 4;
+                w.add_tab(
+                    "properties.md".into(),
+                    Some(format!(
+                        "---\nsummary: {}\nstatus: 草稿\n---\n",
+                        "需要完整显示的属性值".repeat(12)
+                    )),
+                    false,
+                    window,
+                    cx,
+                );
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.simulate_resize(size(px(1200.), px(820.)));
+        for _ in 0..2 {
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let summary = visual.debug_bounds("property-row-0").unwrap();
+        let status = visual.debug_bounds("property-row-1").unwrap();
+        let panel = visual.debug_bounds("workspace-right-panel").unwrap();
+        assert!(summary.size.height > status.size.height);
+        assert!(summary.bottom() <= status.top());
+        assert!(summary.left() >= panel.left() && summary.right() <= panel.right());
+    }
 
     #[gpui::test]
     fn right_header_collapses_without_overlap_and_restores_on_resize(cx: &mut TestAppContext) {
