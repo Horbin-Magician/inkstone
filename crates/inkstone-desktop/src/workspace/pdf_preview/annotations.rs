@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
     fs::File,
-    io::ErrorKind,
+    io::{BufReader, ErrorKind},
     ops::Range,
     path::{Path, PathBuf},
 };
@@ -83,7 +83,7 @@ impl Store {
     pub(super) fn position(&self) -> super::Position {
         File::open(self.0.with_extension("position"))
             .ok()
-            .and_then(|f| serde_json::from_reader::<_, super::Position>(f).ok())
+            .and_then(|f| serde_json::from_reader::<_, super::Position>(BufReader::new(f)).ok())
             .filter(|p| p.page >= 0 && (0.25..=4.).contains(&p.zoom))
             .unwrap_or_default()
     }
@@ -99,7 +99,7 @@ impl Store {
 
     pub fn read(&self) -> Result<Vec<Mark>> {
         match File::open(&self.0) {
-            Ok(file) => Ok(serde_json::from_reader(file)?),
+            Ok(file) => Ok(serde_json::from_reader(BufReader::new(file))?),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(e.into()),
         }
