@@ -1,7 +1,7 @@
 //! Glyph bounds in normalized bitmap coordinates, independent of GPUI zoom and scroll.
 use gpui::{Bounds, Pixels, Point, point, px, size};
 use pdfium_render::prelude::{PdfPage, PdfRenderConfig};
-use std::ops::Range;
+use std::{collections::VecDeque, ops::Range, sync::Arc};
 
 struct Glyph {
     bytes: Range<usize>,
@@ -14,8 +14,31 @@ pub(super) struct TextLayer {
     glyphs: Vec<Glyph>,
 }
 
+#[derive(Default)]
+pub(super) struct TextLayerCache {
+    pages: VecDeque<(i32, Arc<TextLayer>)>,
+}
+
+impl TextLayerCache {
+    pub(super) fn get(&mut self, index: i32, page: &PdfPage<'_>) -> Arc<TextLayer> {
+        const CAPACITY: usize = 8;
+        let layer = if let Some(pos) = self.pages.iter().position(|(key, _)| *key == index) {
+            self.pages.remove(pos).unwrap().1
+        } else {
+            self.pages.truncate(CAPACITY - 1);
+            Arc::new(TextLayer::read(page))
+        };
+        self.pages.push_front((index, layer.clone()));
+        layer
+    }
+}
+
 impl TextLayer {
-    pub(super) fn read(page: &PdfPage<'_>, config: &PdfRenderConfig, w: i32, h: i32) -> Self {
+    fn read(page: &PdfPage<'_>) -> Self {
+        // Map through PDFium to preserve intrinsic rotation and crop offsets. A virtual
+        // device on each axis gives stable subpixel precision without allocating a bitmap.
+        const EXTENT: i32 = 65536;
+        let config = PdfRenderConfig::new().set_fixed_size(EXTENT, EXTENT);
         let mut layer = Self::default();
         let Ok(text) = page.text() else { return layer };
         for ch in text.chars().iter() {
@@ -27,13 +50,13 @@ impl TextLayer {
                 .or_else(|_| ch.tight_bounds())
                 .ok()
                 .and_then(|r| {
-                    let (x1, y1) = page.points_to_pixels(r.left(), r.top(), config).ok()?;
-                    let (x2, y2) = page.points_to_pixels(r.right(), r.bottom(), config).ok()?;
+                    let (x1, y1) = page.points_to_pixels(r.left(), r.top(), &config).ok()?;
+                    let (x2, y2) = page.points_to_pixels(r.right(), r.bottom(), &config).ok()?;
                     Some([
-                        x1.min(x2) as f32 / w as f32,
-                        y1.min(y2) as f32 / h as f32,
-                        x1.max(x2) as f32 / w as f32,
-                        y1.max(y2) as f32 / h as f32,
+                        x1.min(x2) as f32 / EXTENT as f32,
+                        y1.min(y2) as f32 / EXTENT as f32,
+                        x1.max(x2) as f32 / EXTENT as f32,
+                        y1.max(y2) as f32 / EXTENT as f32,
                     ])
                 })
                 .filter(|r| r[2] > r[0] && r[3] > r[1]);
@@ -92,5 +115,45 @@ impl TextLayer {
                     ),
                 ))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pdfium_render::prelude::PdfRect;
+    use std::path::Path;
+
+    #[test]
+    #[ignore = "requires packaged PDFium beside the test executable"]
+    fn normalized_glyph_matches_rotated_cropped_raster_at_multiple_widths() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/two-pages.pdf");
+        let doc = super::super::open_pdf(&path).unwrap();
+        let mut page = doc.pages().get(1).unwrap();
+        page.boundaries_mut()
+            .set_crop(PdfRect::new_from_values(7., 13., 380., 290.))
+            .unwrap();
+        let layer = TextLayer::read(&page);
+        let rect = layer.glyphs[0].rect.unwrap();
+        let text = page.text().unwrap();
+        let glyph = text.chars().get(0).unwrap().loose_bounds().unwrap();
+        for width in [197, 1379] {
+            let config = PdfRenderConfig::new().set_target_width(width);
+            let image = page.render_with_config(&config).unwrap();
+            let (x1, y1) = page
+                .points_to_pixels(glyph.left(), glyph.top(), &config)
+                .unwrap();
+            let (x2, y2) = page
+                .points_to_pixels(glyph.right(), glyph.bottom(), &config)
+                .unwrap();
+            for (position, extent, expected) in [
+                (rect[0], image.width(), x1.min(x2)),
+                (rect[1], image.height(), y1.min(y2)),
+                (rect[2], image.width(), x1.max(x2)),
+                (rect[3], image.height(), y1.max(y2)),
+            ] {
+                assert!((position * extent as f32 - expected as f32).abs() <= 1.);
+            }
+        }
     }
 }

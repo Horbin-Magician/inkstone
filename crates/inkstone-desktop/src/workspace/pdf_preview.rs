@@ -27,7 +27,7 @@ use gpui_component::{
 use pdfium_render::prelude::{PdfDocument, PdfRenderConfig, Pdfium};
 use search::{Hit, Scan};
 use std::{cell::Cell, collections::VecDeque, ops::Range, path::Path, rc::Rc, sync::OnceLock};
-use text::TextLayer;
+use text::{TextLayer, TextLayerCache};
 
 actions!(pdf_reader, [FindText, CloseFind, StopMarking]);
 
@@ -60,12 +60,16 @@ struct Request {
 }
 
 struct Page {
-    text: TextLayer,
+    text: Arc<TextLayer>,
     image: Arc<RenderImage>,
     aspect: f32,
 }
 
-fn render_page(doc: &PdfDocument<'_>, request: Request) -> anyhow::Result<Page> {
+fn render_page(
+    doc: &PdfDocument<'_>,
+    request: Request,
+    text_cache: &mut TextLayerCache,
+) -> anyhow::Result<Page> {
     let page = doc.pages().get(request.page)?;
     let aspect = page.width().value / page.height().value;
     anyhow::ensure!(aspect.is_finite() && aspect > 0., "无效的页面尺寸");
@@ -75,12 +79,7 @@ fn render_page(doc: &PdfDocument<'_>, request: Request) -> anyhow::Result<Page> 
         .set_maximum_width(4096);
     let image = bitmap(&page, &config)?;
     Ok(Page {
-        text: TextLayer::read(
-            &page,
-            &config,
-            i32::from(image.size(0).width),
-            i32::from(image.size(0).height),
-        ),
+        text: text_cache.get(request.page, &page),
         image,
         aspect,
     })
@@ -147,6 +146,7 @@ fn worker(
 ) {
     let document = open_pdf(&path);
     let mut cache: VecDeque<(Request, Arc<Page>)> = VecDeque::new();
+    let mut text_cache = TextLayerCache::default();
     let mut render = VecDeque::<Request>::new();
     let mut thumbnails = VecDeque::new();
     let mut scan: Option<Scan> = None;
@@ -212,8 +212,10 @@ fn worker(
                     cache.push_front((request, page.clone()));
                     return Ok(page);
                 }
-                let page =
-                    Arc::new(render_page(doc, request).map_err(|e| format!("无法显示此页：{e}"))?);
+                let page = Arc::new(
+                    render_page(doc, request, &mut text_cache)
+                        .map_err(|e| format!("无法显示此页：{e}"))?,
+                );
                 cache.truncate(1);
                 cache.push_front((request, page.clone()));
                 Ok(page)
@@ -1506,6 +1508,9 @@ mod tests {
         assert_eq!(&first.image.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255]);
         assert_eq!(i32::from(get(1, 600).image.size(0).width), 600);
         assert!(Arc::ptr_eq(&first, &get(0, 300)));
+        let zoomed = get(0, 750);
+        assert!(Arc::ptr_eq(&first.text, &zoomed.text));
+        assert_eq!(i32::from(zoomed.image.size(0).width), 750);
         send.send(Command::Search(7, "inkstone".into())).unwrap();
         let Response::Matches(7, result) = recv.recv_blocking().unwrap() else {
             panic!("expected matches")
