@@ -240,6 +240,7 @@ pub(crate) struct ColGroup {
     ///
     /// Including the width with next columns by col_span.
     pub(crate) width: Pixels,
+    pub(crate) fill_weight: f32,
     /// The bounds of the column in the table after it renders.
     pub(crate) bounds: Bounds<Pixels>,
 }

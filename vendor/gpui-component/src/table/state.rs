@@ -693,6 +693,14 @@ where
             .map(|col_ix| {
                 let column = self.delegate().column(col_ix, cx);
                 ColGroup {
+                    fill_weight: if self.delegate.fill_column_widths() {
+                        self.col_groups
+                            .iter()
+                            .find(|g| g.column.key == column.key)
+                            .map_or(f32::from(column.width).max(1.), |g| g.fill_weight)
+                    } else {
+                        0.
+                    },
                     width: column.width,
                     bounds: Bounds::default(),
                     column,
@@ -700,7 +708,32 @@ where
             })
             .collect();
 
+        // Hiding columns can leave only columns that were dragged to their minima.
+        if self.delegate.fill_column_widths() && self.col_groups.iter().all(|g| g.fill_weight == 0.)
+        {
+            for group in &mut self.col_groups {
+                group.fill_weight = f32::from(group.column.width).max(1.);
+            }
+        }
+        self.fit_columns_to_bounds();
         self.update_header_layout(cx);
+    }
+
+    fn fit_columns_to_bounds(&mut self) {
+        if !self.delegate.fill_column_widths() || self.bounds.size.width <= px(0.) {
+            return;
+        }
+        let minimum: Pixels = self.col_groups.iter().map(|g| g.column.min_width).sum();
+        let extra = (self.bounds.size.width - minimum).max(px(0.));
+        let weight: f32 = self.col_groups.iter().map(|g| g.fill_weight).sum();
+        let mut cumulative_weight = 0.;
+        let mut previous_edge = px(0.);
+        for group in &mut self.col_groups {
+            cumulative_weight += group.fill_weight;
+            let edge = extra * (cumulative_weight / weight);
+            group.width = group.column.min_width + (edge - previous_edge);
+            previous_edge = edge;
+        }
     }
 
     fn update_header_layout(&mut self, cx: &mut Context<Self>) {
@@ -1196,6 +1229,29 @@ where
             return;
         }
 
+        if self.delegate.fill_column_widths() {
+            let Some([left, right]) = self
+                .col_groups
+                .get_mut(ix..)
+                .and_then(|cols| cols.first_chunk_mut::<2>())
+            else {
+                return;
+            };
+            let left_extra = left.width - left.column.min_width;
+            let right_extra = right.width - right.column.min_width;
+            let delta = (size - left.width).clamp(-left_extra, right_extra);
+            if delta != px(0.) {
+                let weight = left.fill_weight + right.fill_weight;
+                left.fill_weight = weight * ((left_extra + delta) / (left_extra + right_extra));
+                right.fill_weight = weight - left.fill_weight;
+                left.width += delta;
+                right.width -= delta;
+                self.update_header_layout(cx);
+                cx.notify();
+            }
+            return;
+        }
+
         let mut changed = false;
         if let Some(col_group) = self.col_groups.get_mut(ix) {
             if col_group.is_resizable() {
@@ -1481,6 +1537,11 @@ where
 
     fn is_col_resizable(&self, ix: usize) -> bool {
         self.col_resizable
+            && (!self.delegate.fill_column_widths()
+                || self
+                    .col_groups
+                    .get(ix + 1)
+                    .is_some_and(|g| g.is_resizable()))
             && self
                 .col_groups
                 .get(ix)
@@ -2596,7 +2657,17 @@ where
             })
             .on_prepaint({
                 let state = cx.entity();
-                move |bounds, _, cx| state.update(cx, |state, _| state.bounds = bounds)
+                move |bounds, _, cx| {
+                    state.update(cx, |state, cx| {
+                        let resized = state.bounds.size.width != bounds.size.width;
+                        state.bounds = bounds;
+                        if resized && state.delegate.fill_column_widths() {
+                            state.fit_columns_to_bounds();
+                            state.update_header_layout(cx);
+                            cx.notify();
+                        }
+                    })
+                }
             })
             .when(!window.is_inspector_picking(cx), |this| {
                 this.child(

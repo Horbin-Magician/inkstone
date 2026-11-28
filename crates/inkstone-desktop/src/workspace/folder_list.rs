@@ -100,11 +100,11 @@ fn label(key: &str) -> &str {
     }
 }
 
-fn width(key: &str) -> f32 {
+fn column_sizes(key: &str) -> (f32, f32) {
     match key {
-        "year" => 88.,
-        "title" | "" => 220.,
-        _ => 160.,
+        "year" => (80., 88.),
+        "title" | "" => (128., 220.),
+        _ => (96., 160.),
     }
 }
 
@@ -139,7 +139,22 @@ impl TableDelegate for FolderTable {
 
     fn column(&self, col: usize, _: &App) -> Column {
         let key = &self.columns[col];
-        Column::new(key.clone(), label(key).to_owned()).width(px(width(key)))
+        let (minimum, preferred) = column_sizes(key);
+        Column::new(key.clone(), label(key).to_owned())
+            .width(px(preferred))
+            .min_width(px(minimum))
+    }
+
+    fn fill_column_widths(&self) -> bool {
+        true
+    }
+
+    fn render_last_empty_col(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        gpui::Empty
     }
 
     fn render_header(
@@ -370,17 +385,20 @@ mod tests {
             .unwrap();
 
         visual.update(|window, cx| window.draw(cx).clear(cx));
-        let [first, second] = visual.update(|window, _| {
-            let nodes = gpui_base::test_support::snapshots(window);
-            [0usize, 1].map(|col| {
-                let id = ElementId::from(("col-header", col));
-                nodes
-                    .iter()
-                    .find(|n| n.path().last() == Some(&id))
-                    .unwrap()
-                    .bounds()
+        let headers = |visual: &mut VisualTestContext| {
+            visual.update(|window, _| {
+                let nodes = gpui_base::test_support::snapshots(window);
+                [0usize, 1, 2, 3, 4].map(|col| {
+                    let id = ElementId::from(("col-header", col));
+                    nodes
+                        .iter()
+                        .find(|n| n.path().last() == Some(&id))
+                        .unwrap()
+                        .bounds()
+                })
             })
-        });
+        };
+        let [first, original_second, _, _, last] = headers(&mut visual);
         assert!(visual.debug_bounds("folder-columns").is_none());
         let table = visual.debug_bounds("folder-table").unwrap();
         let pane = visual.debug_bounds("file-open-drop").unwrap();
@@ -388,6 +406,27 @@ mod tests {
         assert_eq!(table.left(), pane.left());
         assert_eq!(table.right(), pane.right());
         assert_eq!(table.bottom(), pane.bottom());
+        assert!((last.right() - table.right()).abs() <= px(1.));
+        let divider = point(first.right() - px(1.), first.center().y);
+        visual.simulate_mouse_down(divider, MouseButton::Left, Modifiers::default());
+        for dx in [8., 32.] {
+            visual.simulate_mouse_move(
+                divider + point(px(dx), px(0.)),
+                MouseButton::Left,
+                Modifiers::default(),
+            );
+        }
+        visual.simulate_mouse_up(
+            divider + point(px(32.), px(0.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let [resized, second, _, _, last] = headers(&mut visual);
+        assert!(resized.right() > first.right());
+        assert!((second.right() - original_second.right()).abs() <= px(1.));
+        assert!((last.right() - table.right()).abs() <= px(1.));
         let from = second.center();
         let to = point(first.left() + px(12.), first.center().y);
         visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
@@ -425,6 +464,29 @@ mod tests {
                 );
             })
             .unwrap();
+        let current = headers(&mut visual);
+        assert!((current[4].right() - table.right()).abs() <= px(1.));
+        visual.simulate_resize(size(px(1600.), px(800.)));
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let wider = visual.debug_bounds("folder-table").unwrap();
+        assert!(wider.size.width > table.size.width);
+        assert!((headers(&mut visual)[4].right() - wider.right()).abs() <= px(1.));
+
+        handle
+            .update(&mut visual, |w, _, cx| {
+                w.ui.prefs
+                    .folder_columns
+                    .extend((0..20).map(|i| format!("extra-{i}")));
+                cx.notify();
+            })
+            .unwrap();
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            headers(&mut visual).map(|h| h.size.width),
+            [128., 96., 80., 96., 96.].map(px)
+        );
         let saved = inkstone_core::preferences::Preferences::load(
             &root.path().join(".inkstone-workspace.json"),
         );

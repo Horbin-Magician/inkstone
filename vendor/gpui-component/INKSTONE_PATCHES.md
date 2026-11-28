@@ -29,3 +29,5 @@ Completion placement uses window coordinates with an 8px edge margin. It chooses
 `src/title_bar.rs` renders Windows window controls with 46px-wide hit targets and 18px icons, making minimize, maximize/restore, and close easier to see and click in the integrated workspace toolbar. Other platforms retain their existing sizes.
 
 The Windows native menu uses resvg 0.46 with GPUI to share the SVG parser and rasterizer for menu icons.
+
+The table delegate can opt into `fill_column_widths` for uncapped columns. The table reserves each column's minimum, shares the remaining width proportionally, and resizes neighboring columns together. Inkstone's folder list uses this mode and omits the trailing spacer. Verify with `expanded_folder_list_configures_note_and_attachment_columns`.

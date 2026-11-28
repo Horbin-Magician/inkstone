@@ -25,6 +25,12 @@ pub trait TableDelegate: Sized + 'static {
     /// This only call on Table prepare or refresh.
     fn column(&self, col_ix: usize, cx: &App) -> Column;
 
+    /// Distribute space above the column minima in proportion to their initial widths.
+    /// For tables with uncapped columns. Dragging a divider trades space with its neighbor.
+    fn fill_column_widths(&self) -> bool {
+        false
+    }
+
     /// Perform sort on the column at the given index.
     fn perform_sort(
         &mut self,
