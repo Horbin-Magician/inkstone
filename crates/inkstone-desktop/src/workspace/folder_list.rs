@@ -115,7 +115,7 @@ const FILE_TYPE_WIDTH: f32 = 56.;
 fn file_type_cell() -> Div {
     div()
         .absolute()
-        .right_0()
+        .left_0()
         .top_0()
         .bottom_0()
         .w(px(FILE_TYPE_WIDTH))
@@ -208,7 +208,7 @@ impl TableDelegate for FolderTable {
         div()
             .id("header")
             .relative()
-            .pr(px(FILE_TYPE_WIDTH))
+            .pl(px(FILE_TYPE_WIDTH))
             .child(file_type_cell().child("类型"))
             .child(
                 div()
@@ -310,7 +310,7 @@ impl TableDelegate for FolderTable {
         });
         div()
             .relative()
-            .pr(px(FILE_TYPE_WIDTH))
+            .pl(px(FILE_TYPE_WIDTH))
             .children(indicator.map(|icon| {
                 file_type_cell()
                     .debug_selector(move || format!("folder-type-{row}").into())
@@ -513,13 +513,13 @@ mod tests {
         let pane = visual.debug_bounds("file-open-drop").unwrap();
         assert!(visual.debug_bounds("folder-file-1").is_some());
         assert!(visual.debug_bounds("folder-file-2").is_none());
+        let indicator = visual.debug_bounds("folder-type-0").unwrap();
+        assert!((indicator.right() - first.left()).abs() <= px(1.));
         assert_eq!(first.top(), table.top());
         assert_eq!(table.left(), pane.left());
         assert_eq!(table.right(), pane.right());
         assert_eq!(table.bottom(), pane.bottom());
-        assert!(
-            (last.right() + px(FILE_LIST_INSET + FILE_TYPE_WIDTH) - table.right()).abs() <= px(1.)
-        );
+        assert!((last.right() + px(FILE_LIST_INSET) - table.right()).abs() <= px(1.));
         let divider = point(first.right() - px(1.), first.center().y);
         visual.simulate_mouse_down(divider, MouseButton::Left, Modifiers::default());
         for dx in [8., 32.] {
@@ -539,9 +539,7 @@ mod tests {
         let [resized, second, _, _, last] = headers(&mut visual);
         assert!(resized.right() > first.right());
         assert!((second.right() - original_second.right()).abs() <= px(1.));
-        assert!(
-            (last.right() + px(FILE_LIST_INSET + FILE_TYPE_WIDTH) - table.right()).abs() <= px(1.)
-        );
+        assert!((last.right() + px(FILE_LIST_INSET) - table.right()).abs() <= px(1.));
         let saved = inkstone_core::preferences::Preferences::load(
             &root.path().join(".inkstone-workspace.json"),
         );
@@ -627,20 +625,14 @@ mod tests {
             })
             .unwrap();
         let current = headers(&mut visual);
-        assert!(
-            (current[4].right() + px(FILE_LIST_INSET + FILE_TYPE_WIDTH) - table.right()).abs()
-                <= px(1.)
-        );
+        assert!((current[4].right() + px(FILE_LIST_INSET) - table.right()).abs() <= px(1.));
         visual.simulate_resize(size(px(1600.), px(800.)));
         visual.run_until_parked();
         visual.update(|window, cx| window.draw(cx).clear(cx));
         let wider = visual.debug_bounds("folder-table").unwrap();
         assert!(wider.size.width > table.size.width);
         assert!(
-            (headers(&mut visual)[4].right() + px(FILE_LIST_INSET + FILE_TYPE_WIDTH)
-                - wider.right())
-            .abs()
-                <= px(1.)
+            (headers(&mut visual)[4].right() + px(FILE_LIST_INSET) - wider.right()).abs() <= px(1.)
         );
 
         handle
@@ -654,7 +646,7 @@ mod tests {
         visual.run_until_parked();
         visual.update(|window, cx| window.draw(cx).clear(cx));
         let indicator = visual.debug_bounds("folder-type-0").unwrap();
-        assert!((indicator.right() + px(FILE_LIST_INSET) - wider.right()).abs() <= px(1.));
+        assert!((indicator.left() - px(FILE_LIST_INSET) - wider.left()).abs() <= px(1.));
         assert_eq!(
             headers(&mut visual).map(|h| h.size.width),
             [128., 96., 80., 96., 96.].map(px)

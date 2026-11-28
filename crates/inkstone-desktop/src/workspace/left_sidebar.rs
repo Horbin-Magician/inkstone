@@ -393,14 +393,17 @@ impl Workspace {
                         .min_w_0()
                         .w_full()
                         .pl(px(entry.depth() as f32 * 17.))
-                        .child(if show_chevron {
-                            icon(if entry.is_expanded() {
-                                "chevron-down"
+                        .when(!folder, |row| row.child(ui::file_type_indicator(&path)))
+                        .when(folder, |row| {
+                            row.child(if show_chevron {
+                                icon(if entry.is_expanded() {
+                                    "chevron-down"
+                                } else {
+                                    "chevron-right"
+                                })
                             } else {
-                                "chevron-right"
+                                Icon::default().size(px(ui::ICON_SIZE))
                             })
-                        } else {
-                            Icon::default().size(px(ui::ICON_SIZE))
                         })
                         .child(
                             div()
@@ -485,8 +488,7 @@ impl Workspace {
                                         }
                                     });
                                 }),
-                        )
-                        .when(!folder, |row| row.child(ui::file_type_indicator(&path))),
+                        ),
                 )
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
