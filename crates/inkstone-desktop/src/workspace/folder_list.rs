@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(super) struct Metadata {
-    folder: Option<PathBuf>,
     index: std::sync::Weak<Index>,
     rows: BTreeMap<PathBuf, BTreeMap<String, String>>,
     keys: BTreeSet<String>,
@@ -32,14 +31,12 @@ fn display_value(value: serde_json::Value) -> String {
 
 impl Metadata {
     fn load(
-        folder: PathBuf,
         files: &[PathBuf],
         index: Arc<Index>,
         vault: Vault,
         cx: &mut Context<Workspace>,
     ) -> Self {
         let mut state = Self {
-            folder: Some(folder),
             index: Arc::downgrade(&index),
             ..Default::default()
         };
@@ -47,14 +44,17 @@ impl Metadata {
         let task = cx.background_executor().spawn(async move {
             let mut rows = BTreeMap::new();
             let mut keys = BTreeSet::new();
+            let mut complete = index.errors.is_empty();
             for path in files {
                 let attachment;
                 let source = if let Some(note) = index.notes.get(&path) {
                     Some(note.text.as_str())
                 } else if let Ok(full) = vault.file_path(&path) {
                     attachment = attachment_properties::AttachmentProperties::open(&full);
+                    complete &= attachment.source.is_ok();
                     attachment.text()
                 } else {
+                    complete = false;
                     None
                 };
                 let mut row = BTreeMap::new();
@@ -74,12 +74,32 @@ impl Metadata {
                     rows.insert(path, row);
                 }
             }
-            (rows, keys)
+            (rows, keys, complete)
         });
         // Dropping the previous state cancels its foreground completion.
         state.task = Some(cx.spawn(async move |this, cx| {
-            let (rows, keys) = task.await;
+            let (rows, keys, complete) = task.await;
             let _ = this.update(cx, |this, cx| {
+                if !this
+                    .folder_metadata
+                    .index
+                    .ptr_eq(&Arc::downgrade(&this.index))
+                {
+                    return;
+                }
+                if complete {
+                    let columns = &mut this.ui.prefs.folder_columns;
+                    let previous_count = columns.len();
+                    columns.retain(|key| {
+                        BUILTIN_COLUMNS.contains(&key.as_str()) || keys.contains(key)
+                    });
+                    if columns.len() != previous_count {
+                        if columns.is_empty() {
+                            columns.push(String::new());
+                        }
+                        this.persist_workspace(cx);
+                    }
+                }
                 this.folder_metadata.rows = rows;
                 this.folder_metadata.keys = keys;
                 cx.notify();
@@ -88,6 +108,8 @@ impl Metadata {
         state
     }
 }
+
+const BUILTIN_COLUMNS: [&str; 5] = ["", "title", "authors", "year", "publication"];
 
 fn label(key: &str) -> &str {
     match key {
@@ -236,10 +258,8 @@ impl TableDelegate for FolderTable {
                         };
                         let this = workspace.read(cx);
                         let columns = &this.ui.prefs.folder_columns;
-                        let mut keys =
-                            BTreeSet::from(["", "title", "authors", "year", "publication"]);
+                        let mut keys = BTreeSet::from(BUILTIN_COLUMNS);
                         keys.extend(this.folder_metadata.keys.iter().map(String::as_str));
-                        keys.extend(this.ui.prefs.property_types.keys().map(String::as_str));
                         let choices = columns
                             .iter()
                             .map(String::as_str)
@@ -396,22 +416,21 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let folder = self.ui.tree_active.clone().unwrap_or_default();
-        let files = self
-            .ui
-            .folder_files
-            .as_ref()
-            .and_then(|folders| folders.get(&folder))
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        if (self.folder_metadata.folder.as_ref() != Some(&folder)
-            || !self
-                .folder_metadata
-                .index
-                .ptr_eq(&Arc::downgrade(&self.index)))
+        if !self
+            .folder_metadata
+            .index
+            .ptr_eq(&Arc::downgrade(&self.index))
             && let Some(vault) = self.vault.clone()
         {
-            self.folder_metadata =
-                Metadata::load(folder.clone(), files, self.index.clone(), vault, cx);
+            self.folder_metadata = Metadata::load(&self.tree_files, self.index.clone(), vault, cx);
+        }
+        if self
+            .folder_metadata
+            .table
+            .as_ref()
+            .is_some_and(|table| table.read(cx).delegate().folder != folder)
+        {
+            self.folder_metadata.table = None;
         }
         let columns = &self.ui.prefs.folder_columns;
         let workspace = cx.weak_entity();
@@ -491,6 +510,7 @@ mod tests {
                 w.index = Arc::new(Index::build(&vault).unwrap());
                 w.vault = Some(vault);
                 w.ui.folder_files = Some(Default::default());
+                w.ui.prefs.folder_columns.push("123".into());
                 w.sync_index_ui(cx);
             })
             .unwrap();
@@ -506,6 +526,7 @@ mod tests {
                 assert_eq!(rows[Path::new("paper.pdf")]["year"], "2025");
                 assert_eq!(rows[Path::new("paper.pdf")]["publication"], "期刊");
                 assert!(w.folder_metadata.keys.contains("status"));
+                assert!(!w.ui.prefs.folder_columns.iter().any(|key| key == "123"));
             })
             .unwrap();
 
@@ -592,8 +613,14 @@ mod tests {
         handle
             .update(&mut visual, |w, _, cx| {
                 assert_eq!(
-                    w.folder_metadata.folder.as_deref(),
-                    Some(Path::new("subfolder"))
+                    w.folder_metadata
+                        .table
+                        .as_ref()
+                        .unwrap()
+                        .read(cx)
+                        .delegate()
+                        .folder,
+                    Path::new("subfolder")
                 );
                 w.folder_metadata = Metadata::default();
                 w.ui.prefs = saved;
@@ -674,5 +701,54 @@ mod tests {
             saved.folder_columns,
             ["title", "authors", "year", "publication", "status"]
         );
+
+        // The selected folder has no rows, but the PDF elsewhere still uses status.
+        fs::write(root.path().join("note.md"), "正文").unwrap();
+        let sidecar = inkstone_core::properties::sidecar(&pdf);
+        fs::write(&sidecar, "---\nstatus: 待读\n---\n").unwrap();
+        let refresh = |visual: &mut VisualTestContext| {
+            handle
+                .update(visual, |w, _, cx| {
+                    w.index = Arc::new(Index::build(w.vault.as_ref().unwrap()).unwrap());
+                    w.sync_index_ui(cx);
+                    cx.notify();
+                })
+                .unwrap();
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            visual.run_until_parked();
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        handle
+            .update(&mut visual, |w, _, _| {
+                w.ui.tree_active = Some("subfolder".into());
+                w.ui.prefs.folder_columns = vec!["status".into()];
+            })
+            .unwrap();
+        refresh(&mut visual);
+        handle
+            .update(&mut visual, |w, _, _| {
+                assert_eq!(w.ui.prefs.folder_columns, ["status"]);
+            })
+            .unwrap();
+
+        fs::remove_file(sidecar).unwrap();
+        refresh(&mut visual);
+        handle
+            .update(&mut visual, |w, _, cx| {
+                assert_eq!(
+                    w.folder_metadata
+                        .table
+                        .as_ref()
+                        .unwrap()
+                        .read(cx)
+                        .headers(cx),
+                    ["文件名"]
+                );
+            })
+            .unwrap();
+        let saved = inkstone_core::preferences::Preferences::load(
+            &root.path().join(".inkstone-workspace.json"),
+        );
+        assert_eq!(saved.folder_columns, [""]);
     }
 }
