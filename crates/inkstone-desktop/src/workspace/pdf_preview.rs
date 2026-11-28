@@ -69,7 +69,7 @@ fn render_page(doc: &PdfDocument<'_>, request: Request) -> anyhow::Result<Page> 
     let page = doc.pages().get(request.page)?;
     let aspect = page.width().value / page.height().value;
     anyhow::ensure!(aspect.is_finite() && aspect > 0., "无效的页面尺寸");
-    let config = PdfRenderConfig::new()
+    let config = bitmap_config()
         .set_target_width(request.width)
         .set_maximum_height(4096)
         .set_maximum_width(4096);
@@ -86,16 +86,19 @@ fn render_page(doc: &PdfDocument<'_>, request: Request) -> anyhow::Result<Page> 
     })
 }
 
+fn bitmap_config() -> PdfRenderConfig {
+    // GPUI's image atlas consumes packed BGRA frames directly.
+    PdfRenderConfig::new()
+        .set_format(pdfium_render::prelude::PdfBitmapFormat::BGRA)
+        .set_reverse_byte_order(false)
+}
+
 fn bitmap(
     page: &pdfium_render::prelude::PdfPage<'_>,
     config: &PdfRenderConfig,
 ) -> anyhow::Result<Arc<RenderImage>> {
     let bitmap = page.render_with_config(config)?;
-    let mut bytes = bitmap.as_rgba_bytes();
-    // GPUI uploads BGRA frames to the atlas.
-    for pixel in bytes.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-    }
+    let bytes = bitmap.as_raw_bytes();
     let buffer = image::RgbaImage::from_raw(bitmap.width() as u32, bitmap.height() as u32, bytes)
         .ok_or_else(|| anyhow::anyhow!("无效的页面位图"))?;
     Ok(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
@@ -182,7 +185,7 @@ fn worker(
                         let page = doc.pages().get(index).map_err(|e| e.to_string())?;
                         bitmap(
                             &page,
-                            &PdfRenderConfig::new()
+                            &bitmap_config()
                                 .set_target_width(170)
                                 .set_maximum_height(200),
                         )
