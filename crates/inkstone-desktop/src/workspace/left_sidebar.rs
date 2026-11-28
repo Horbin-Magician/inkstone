@@ -731,6 +731,7 @@ impl Workspace {
                         Button::new("folder-list-root")
                             .ghost()
                             .label("全部文件")
+                            .debug_selector(|| "folder-list-root".into())
                             .selected(
                                 self.ui
                                     .tree_active
@@ -1015,6 +1016,31 @@ impl Workspace {
             }
             files.clear();
             collect_files(&mut items, std::path::Path::new(""), files, creating);
+            let by = self.ui.prefs.sort_by;
+            let descending = self.ui.prefs.sort_descending;
+            let mut all_files = self.tree_files.clone();
+            let file_times = |path: &std::path::Path| {
+                if by == SortBy::Name {
+                    Default::default()
+                } else {
+                    self.index
+                        .notes
+                        .get(path)
+                        .map(|n| n.times)
+                        .unwrap_or_default()
+                }
+            };
+            all_files.sort_by(|a, b| {
+                let a_name = a.file_name().unwrap_or_default().to_string_lossy();
+                let b_name = b.file_name().unwrap_or_default().to_string_lossy();
+                inkstone_core::file_order::compare(
+                    (&a_name, false, file_times(a)),
+                    (&b_name, false, file_times(b)),
+                    by,
+                    descending,
+                )
+            });
+            files.insert(PathBuf::new(), all_files);
             if self
                 .ui
                 .tree_active

@@ -6,8 +6,13 @@ use core::prelude::v1::test;
 fn expanded_folder_list_opens_files_and_existing_tabs(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir(root.path().join("folder")).unwrap();
-    for path in ["root.md", "folder/note2.md", "folder/note10.md"] {
+    std::fs::create_dir_all(root.path().join("folder/nested")).unwrap();
+    for path in [
+        "root.md",
+        "folder/note2.md",
+        "folder/note10.md",
+        "folder/nested/image.png",
+    ] {
         std::fs::write(root.path().join(path), path).unwrap();
     }
     let handle = cx.add_window(Workspace::new);
@@ -40,7 +45,7 @@ fn expanded_folder_list_opens_files_and_existing_tabs(cx: &mut TestAppContext) {
             assert_eq!(w.main_tab(), None);
             assert_eq!(w.tabs.len(), 1);
             assert_eq!(w.ui.tree_active, Some("folder".into()));
-            assert_eq!(w.tree.read(cx).depths().len(), 1);
+            assert_eq!(w.tree.read(cx).depths().len(), 2);
             assert_eq!(
                 w.ui.folder_files.as_ref().unwrap()[std::path::Path::new("folder")],
                 [
@@ -50,6 +55,22 @@ fn expanded_folder_list_opens_files_and_existing_tabs(cx: &mut TestAppContext) {
             );
         })
         .unwrap();
+    click("folder-list-root", &mut visual);
+    handle
+        .update(&mut visual, |w, _, _| {
+            assert_eq!(w.ui.tree_active, Some(PathBuf::new()));
+            assert_eq!(
+                w.ui.folder_files.as_ref().unwrap()[std::path::Path::new("")],
+                [
+                    PathBuf::from("folder/nested/image.png"),
+                    PathBuf::from("folder/note2.md"),
+                    PathBuf::from("folder/note10.md"),
+                    PathBuf::from("root.md"),
+                ]
+            );
+        })
+        .unwrap();
+    click("tree-name-0", &mut visual);
     click("folder-file-1", &mut visual);
     click("folder-file-0", &mut visual);
     handle
