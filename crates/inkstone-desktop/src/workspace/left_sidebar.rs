@@ -369,9 +369,12 @@ impl Workspace {
         let root_menu_scroll = guide_scroll.clone();
         let root_row_count = guide_depths.len();
         let generation = self.generation;
+        let folder_list_mode = self.ui.folder_files.is_some();
         let file_tree = Tree::new(&self.tree, move |i, entry, _, _, _| {
             let path = PathBuf::from(entry.item().id.as_ref());
             let folder = entry.is_folder();
+            let show_chevron = folder
+                && (!folder_list_mode || entry.item().children.iter().any(TreeItem::is_folder));
             let weak = weak.clone();
             let is_editing = editing.as_ref() == Some(&path);
             let selected = selected_path.as_ref() == Some(&path);
@@ -439,7 +442,7 @@ impl Workspace {
                         .min_w_0()
                         .w_full()
                         .pl(px(entry.depth() as f32 * 17.))
-                        .child(if folder {
+                        .child(if show_chevron {
                             icon(if entry.is_expanded() {
                                 "chevron-down"
                             } else {
