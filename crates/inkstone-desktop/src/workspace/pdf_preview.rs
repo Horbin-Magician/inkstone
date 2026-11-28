@@ -278,6 +278,7 @@ pub(super) struct Reader {
     popup: Option<Point<f32>>,
     press: Point<Pixels>,
     sidebar: Sidebar,
+    markup_open: bool,
     find_open: bool,
     mark_error: Option<String>,
     search_status: String,
@@ -471,6 +472,7 @@ impl Reader {
             editing: None,
             comment: cx.new(|cx| InputState::new(window, cx).placeholder("批注（可选）")),
             sidebar: Sidebar::default(),
+            markup_open: false,
             find_open: false,
             query,
             generation: 0,
@@ -913,6 +915,24 @@ impl Render for Reader {
                     .selected(self.find_open)
                     .on_click(cx.listener(|this, _, w, cx| this.open_find(w, cx))),
             );
+        bar = bar.child(
+            markup_ui::action("pdf-markup-toggle", "标注")
+                .icon(super::ui::icon("pencil"))
+                .selected(self.markup_open)
+                .toggled(self.markup_open)
+                .tooltip("展开或收起标注工具")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.markup_open = !this.markup_open;
+                    if !this.markup_open {
+                        this.tool = MarkTool::Select;
+                        this.pen_stroke.clear();
+                        this.area_preview = None;
+                        this.area_dragging = false;
+                    }
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                })),
+        );
         let mut content = div().mx_auto().relative().w(px(logical)).h(px(self
             .layout
             .as_ref()
@@ -968,7 +988,10 @@ impl Render for Reader {
             .flex()
             .flex_col()
             .child(bar)
-            .child(self.markup_bar(cx))
+            .when(
+                self.markup_open || self.editing.is_some() || self.text_box.is_some(),
+                |el| el.child(self.markup_bar(cx)),
+            )
             .children(self.mark_error.clone())
             .when(self.find_open, |el| {
                 el.child(
@@ -1145,6 +1168,7 @@ mod tests {
             let bounds = visual.debug_bounds(selector).unwrap();
             visual.simulate_click(bounds.center(), Modifiers::default());
         };
+        click(&mut visual, "pdf-markup-toggle");
         click(&mut visual, "green");
         click(&mut visual, "local-highlight");
         let saved = Store::new(&dir.path().join("test.pdf")).read().unwrap();
@@ -1152,6 +1176,7 @@ mod tests {
         assert_eq!(saved[0].quote, "Inkstone");
         assert_eq!(saved[0].color, Color::Green);
         click(&mut visual, "lock-underline");
+        let bounds = visual.debug_bounds("pdf-page-0").unwrap();
         let (start, end) = handle
             .update(&mut visual, |r, _, _| {
                 let layer = &r.pages[&0].as_ref().unwrap().text;

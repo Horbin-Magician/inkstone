@@ -41,6 +41,7 @@ fn pdf_page_text_edits_and_reopens(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let pdf = fixture(dir.path());
     let (reader, mut v) = open(&pdf, cx);
+    click(&mut v, "pdf-markup-toggle");
     click(&mut v, "pdf-text-tool");
     let pos = v.debug_bounds("pdf-page-0").unwrap().origin + point(px(100.), px(130.));
     v.simulate_click(pos, Modifiers::default());
@@ -85,6 +86,7 @@ fn pdf_ink_groups_strokes_and_reopens_at_a_different_zoom(cx: &mut TestAppContex
     let dir = tempfile::tempdir().unwrap();
     let pdf = fixture(dir.path());
     let (_, mut view) = open(&pdf, cx);
+    click(&mut view, "pdf-markup-toggle");
     click(&mut view, "pdf-pen-tool");
     let bounds = view.debug_bounds("pdf-page-0").unwrap();
     let a = bounds.origin + point(px(70.), px(95.));
@@ -152,5 +154,40 @@ fn jump_to_page_from_the_reading_toolbar(cx: &mut TestAppContext) {
     view.simulate_keystrokes("enter");
     reader
         .read_with(&view, |r, _| assert_eq!(r.page, 1))
+        .unwrap();
+}
+
+#[gpui::test]
+#[ignore = "requires packaged PDFium beside the test executable"]
+fn annotate_a_selection_from_reading_mode(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(init);
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = fixture(dir.path());
+    let (reader, mut view) = open(&pdf, cx);
+    assert!(view.debug_bounds("pdf-pen-tool").is_none());
+    let bounds = view.debug_bounds("pdf-page-0").unwrap();
+    let (start, end) = reader
+        .read_with(&view, |r, _| {
+            let text = &r.pages[&0].as_ref().unwrap().text;
+            (
+                text.boxes(0..1, bounds).next().unwrap().center(),
+                text.boxes(7..8, bounds).next().unwrap().center(),
+            )
+        })
+        .unwrap();
+    view.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    view.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    view.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    click(&mut view, "local-comment");
+    view.simulate_input("重点");
+    click(&mut view, "highlight");
+    let marks = Store::new(&pdf).read().unwrap();
+    assert_eq!(marks[0].comment, "重点");
+    assert_eq!(marks[0].quote, "Inkstone");
+    click(&mut view, "pdf-pen-tool");
+    click(&mut view, "pdf-markup-toggle");
+    reader
+        .read_with(&view, |r, _| assert!(r.tool == MarkTool::Select))
         .unwrap();
 }

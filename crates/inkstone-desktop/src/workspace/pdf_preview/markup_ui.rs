@@ -1,5 +1,14 @@
 use super::*;
 
+pub(super) fn action(id: &'static str, label: impl Into<SharedString>) -> Button {
+    let label = label.into();
+    Button::new(id)
+        .ghost()
+        .compact()
+        .accessibility_label(label.clone())
+        .child(div().debug_selector(move || id.into()).child(label))
+}
+
 impl Reader {
     pub(super) fn reset_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pen_stroke.clear();
@@ -139,41 +148,45 @@ impl Reader {
             .map_or(0., |layout| layout.top(self.selected_page, width));
         let viewport_top = (-f32::from(scroll.y) - page_top).max(0.);
         let y = at.y * width / aspect;
-        let top = if y - 32. >= viewport_top {
-            y - 32.
+        let top = if y - 40. >= viewport_top {
+            y - 40.
         } else {
             y + 8.
         };
+        let palette = crate::theme::palette(!Theme::global(cx).is_dark());
         let mut menu = div()
             .absolute()
             .occlude()
             .flex()
-            .gap_2()
-            .px_2()
+            .gap_1()
+            .p_1()
             .rounded_md()
             .shadow_md()
-            .bg(rgb(0x29323b))
-            .text_color(rgb(0xffffff))
-            .left(px((at.x * width).clamp(left, (right - 112.).max(left))))
-            .top(px(top.min((width / aspect - 28.).max(0.))))
+            .border_1()
+            .border_color(palette.border)
+            .bg(palette.background)
+            .text_color(palette.foreground)
+            .left(px((at.x * width).clamp(left, (right - 164.).max(left))))
+            .top(px(top.min((width / aspect - 36.).max(0.))))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         for (id, label, style) in [
             ("local-highlight", "高亮", Style::Highlight),
             ("local-underline", "下划线", Style::Underline),
         ] {
-            menu = menu.child(
-                div()
-                    .id(id)
-                    .debug_selector(move || id.into())
-                    .cursor_pointer()
-                    .child(label)
-                    .on_click(
-                        cx.listener(move |this, _, w, cx| this.save_mark(Some(style), w, cx)),
-                    ),
-            );
+            menu =
+                menu.child(action(id, label).on_click(
+                    cx.listener(move |this, _, w, cx| this.save_mark(Some(style), w, cx)),
+                ));
         }
-        menu
+        menu.child(
+            action("local-comment", "批注").on_click(cx.listener(|this, _, w, cx| {
+                this.markup_open = true;
+                this.popup = None;
+                this.comment.update(cx, |input, cx| input.focus(w, cx));
+                cx.notify();
+            })),
+        )
     }
 
     pub(super) fn markup_bar(&self, cx: &mut Context<Self>) -> Div {
@@ -190,101 +203,100 @@ impl Reader {
                     .is_some_and(|s| !s.trim().is_empty())
             }
         });
+        let palette = crate::theme::palette(!Theme::global(cx).is_dark());
         let mut bar = div()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_2()
-            .px_3()
+            .gap_1()
+            .bg(palette.surface)
+            .border_b_1()
+            .border_color(palette.border)
+            .text_color(palette.muted)
+            .px_2()
             .py_1()
             .flex_shrink_0();
-        for (id, label, tool) in [
-            (
-                "lock-highlight",
-                "连续高亮",
-                MarkTool::Continuous(Style::Highlight),
-            ),
-            (
-                "lock-underline",
-                "连续下划线",
-                MarkTool::Continuous(Style::Underline),
-            ),
-            ("pdf-pen-tool", "手写", MarkTool::Pen),
-            ("pdf-text-tool", "文字批注", MarkTool::PageText),
-            ("pdf-area-tool", "框选图表", MarkTool::Area),
-        ] {
-            bar = bar.child(
-                div()
-                    .id(id)
-                    .debug_selector(move || id.into())
-                    .cursor_pointer()
-                    .when(self.tool == tool, |el| {
-                        el.underline().font_weight(FontWeight::BOLD)
-                    })
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.tool = if this.tool == tool {
-                            MarkTool::Select
-                        } else {
-                            tool
-                        };
-                        this.reset_editor(w, cx);
-                        this.selection = None;
-                        w.focus(&this.focus, cx);
-                        cx.notify();
-                    })),
-            );
-        }
-        for (id, label, color) in [
-            ("yellow", "黄", Color::Yellow),
-            ("green", "绿", Color::Green),
-            ("pink", "粉", Color::Pink),
-        ] {
-            bar = bar.child(
-                div()
-                    .id(id)
-                    .debug_selector(move || id.into())
-                    .cursor_pointer()
-                    .px_1()
-                    .rounded_sm()
-                    .bg(rgba(color.rgb() << 8 | 0x65))
-                    .when(self.color == color, |el| {
-                        el.border_1().border_color(rgb(color.rgb()))
-                    })
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.color = color;
-                        cx.notify();
-                    })),
-            );
+        if self.markup_open {
+            for (id, label, tool) in [
+                (
+                    "lock-highlight",
+                    "连续高亮",
+                    MarkTool::Continuous(Style::Highlight),
+                ),
+                (
+                    "lock-underline",
+                    "连续下划线",
+                    MarkTool::Continuous(Style::Underline),
+                ),
+                ("pdf-pen-tool", "手写", MarkTool::Pen),
+                ("pdf-text-tool", "文字批注", MarkTool::PageText),
+                ("pdf-area-tool", "框选图表", MarkTool::Area),
+            ] {
+                bar = bar.child(
+                    action(id, label)
+                        .selected(self.tool == tool)
+                        .toggled(self.tool == tool)
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.tool = if this.tool == tool {
+                                MarkTool::Select
+                            } else {
+                                tool
+                            };
+                            this.reset_editor(w, cx);
+                            this.selection = None;
+                            w.focus(&this.focus, cx);
+                            cx.notify();
+                        })),
+                );
+            }
+            for (id, label, color) in [
+                ("yellow", "黄", Color::Yellow),
+                ("green", "绿", Color::Green),
+                ("pink", "粉", Color::Pink),
+            ] {
+                bar = bar.child(
+                    Button::new(id)
+                        .ghost()
+                        .compact()
+                        .selected(self.color == color)
+                        .toggled(self.color == color)
+                        .accessibility_label(format!("{label}色标注"))
+                        .tooltip(format!("{label}色"))
+                        .child(
+                            div()
+                                .debug_selector(move || id.into())
+                                .rounded_full()
+                                .size(px(18.))
+                                .bg(rgb(color.rgb()))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_color(rgb(0x182129))
+                                .when(self.color == color, |el| el.child("✓")),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.color = color;
+                            cx.notify();
+                        })),
+                );
+            }
         }
         if let Some(area) = self.text_box {
-            bar = bar.child(
-                div()
-                    .id("save-page-text")
-                    .debug_selector(|| "save-page-text".into())
-                    .cursor_pointer()
-                    .child("保存文字")
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.save_mark(Some(Style::PageText(area)), w, cx)
-                    })),
-            );
+            bar = bar.child(action("save-page-text", "保存文字").on_click(cx.listener(
+                move |this, _, w, cx| this.save_mark(Some(Style::PageText(area)), w, cx),
+            )));
         } else if self
             .editing
             .is_some_and(|i| matches!(self.annotations[i].style, Style::PageText(_)))
         {
-            bar = bar.child(
-                div()
-                    .id("edit-page-text")
-                    .cursor_pointer()
-                    .child("编辑文字")
-                    .on_click(cx.listener(|this, _, w, cx| {
-                        if let Some(i) = this.editing {
-                            this.edit_mark(i, w, cx);
-                            this.body.update(cx, |s, cx| s.focus(w, cx));
-                        }
-                    })),
-            );
+            bar = bar.child(action("edit-page-text", "编辑文字").on_click(cx.listener(
+                |this, _, w, cx| {
+                    if let Some(i) = this.editing {
+                        this.edit_mark(i, w, cx);
+                        this.body.update(cx, |s, cx| s.focus(w, cx));
+                    }
+                },
+            )));
         } else if can_save {
             bar = bar.child(Input::new(&self.comment).w(px(150.)));
             let spatial = self
@@ -293,18 +305,17 @@ impl Reader {
                 .filter(|s| s.location().is_some());
             if let Some(style) = spatial {
                 bar = bar.child(
-                    div()
-                        .id("save-area")
-                        .debug_selector(|| "save-area".into())
-                        .cursor_pointer()
-                        .child(if matches!(style, Style::Ink(_)) {
+                    action(
+                        "save-area",
+                        if matches!(style, Style::Ink(_)) {
                             "保存手写批注"
                         } else {
                             "保存区域批注"
-                        })
-                        .on_click(
-                            cx.listener(move |this, _, w, cx| this.save_mark(Some(style), w, cx)),
-                        ),
+                        },
+                    )
+                    .on_click(
+                        cx.listener(move |this, _, w, cx| this.save_mark(Some(style), w, cx)),
+                    ),
                 );
             } else {
                 for (id, label, style) in [
@@ -316,16 +327,9 @@ impl Reader {
                         Some(_) => format!("改为{label}"),
                         None => label.to_owned(),
                     };
-                    bar = bar.child(
-                        div()
-                            .id(id)
-                            .debug_selector(move || id.into())
-                            .cursor_pointer()
-                            .child(label)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.save_mark(Some(style), window, cx)
-                            })),
-                    );
+                    bar = bar.child(action(id, label).on_click(cx.listener(
+                        move |this, _, window, cx| this.save_mark(Some(style), window, cx),
+                    )));
                 }
             }
         } else if self.editing.is_none() {
@@ -335,8 +339,10 @@ impl Reader {
                 "点击页面放置文字"
             } else if self.tool == MarkTool::Area {
                 "拖动以框选图表"
+            } else if matches!(self.tool, MarkTool::Continuous(_)) {
+                "拖选文字以连续标注"
             } else {
-                "选中文字以添加标记"
+                "拖选文字以添加标注"
             });
         } else if self.active_page().is_some() {
             bar = bar.child("原文已变化");
@@ -345,11 +351,8 @@ impl Reader {
             if let Some((target, path)) = &self.note_target {
                 let target = *target;
                 bar = bar.child(
-                    div()
-                        .id("pdf-insert-excerpt")
-                        .debug_selector(|| "pdf-insert-excerpt".into())
-                        .cursor_pointer()
-                        .child(format!("插入到 {}", path.display()))
+                    action("pdf-insert-excerpt", "插入摘录")
+                        .tooltip(format!("插入到 {}", path.display()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let mark = &this.annotations[index];
                             match Excerpt::new(target, mark, this.active_page()) {
@@ -361,15 +364,9 @@ impl Reader {
                             }
                         })),
                 );
-            } else {
-                bar = bar.child("打开 Markdown 笔记后可插入摘录");
             }
             bar = bar.child(
-                div()
-                    .id("delete-mark")
-                    .debug_selector(|| "delete-mark".into())
-                    .cursor_pointer()
-                    .child("删除标记")
+                action("delete-mark", "删除标记")
                     .on_click(cx.listener(|this, _, window, cx| this.save_mark(None, window, cx))),
             );
         }

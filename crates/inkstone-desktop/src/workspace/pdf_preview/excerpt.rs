@@ -413,6 +413,7 @@ mod tests {
             v.simulate_click(center, Modifiers::default());
         };
         wait(&mut visual, |r| r.pages.get(&0).is_some_and(|p| p.is_ok()));
+        click(&mut visual, "pdf-markup-toggle");
         click(&mut visual, "pdf-area-tool");
         let bounds = visual.debug_bounds("pdf-page-0").unwrap();
         let a = bounds.origin + point(px(120.), px(105.));
