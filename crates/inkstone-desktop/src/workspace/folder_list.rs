@@ -317,8 +317,6 @@ impl Workspace {
             .debug_selector(|| "folder-table".into())
             .size_full()
             .min_w_0()
-            .border_1()
-            .border_color(gpui_component::Theme::global(cx).border)
             .child(DataTable::new(state).bordered(false))
             .into_any_element()
     }
@@ -386,6 +384,7 @@ mod tests {
         assert!(visual.debug_bounds("folder-columns").is_none());
         let table = visual.debug_bounds("folder-table").unwrap();
         let pane = visual.debug_bounds("file-open-drop").unwrap();
+        assert_eq!(first.top(), table.top());
         assert_eq!(table.left(), pane.left());
         assert_eq!(table.right(), pane.right());
         assert_eq!(table.bottom(), pane.bottom());
