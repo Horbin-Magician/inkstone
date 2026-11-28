@@ -669,6 +669,7 @@ impl Workspace {
             }
             menu
         });
+        let colors = crate::theme::palette(self.ui.prefs.light);
         div()
             .id("workspace-left-panel")
             .debug_selector(|| "workspace-left-panel".into())
@@ -728,8 +729,7 @@ impl Workspace {
                                 },
                             )
                         })
-                        .child({
-                            let colors = crate::theme::palette(self.ui.prefs.light);
+                        .child(
                             tool("reveal", "locate", "自动显示当前文件")
                                 .rounded(px(7.))
                                 .when(self.ui.prefs.auto_reveal_file, |s| {
@@ -744,8 +744,8 @@ impl Workspace {
                                     }
                                     this.persist_workspace(cx);
                                     cx.notify();
-                                }))
-                        })
+                                })),
+                        )
                         .child(
                             tool("collapse", "fold-vertical", "折叠所有文件夹").on_click(
                                 cx.listener(|this, _, _, cx| {
@@ -758,6 +758,10 @@ impl Workspace {
                             tool("folder-list", "list", "切换文件列表扩展模式")
                                 .debug_selector(|| "folder-list-toggle".into())
                                 .selected(self.ui.folder_files.is_some())
+                                .rounded(px(7.))
+                                .when(self.ui.folder_files.is_some(), |s| {
+                                    s.bg(colors.selected).text_color(colors.accent)
+                                })
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.toggle_folder_list(window, cx)
                                 })),
