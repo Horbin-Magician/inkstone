@@ -110,7 +110,7 @@ fn column_sizes(key: &str) -> (f32, f32) {
 
 const FILE_LIST_INSET: f32 = 6.;
 
-const FILE_TYPE_WIDTH: f32 = 56.;
+const FILE_TYPE_WIDTH: f32 = 44.;
 
 fn file_type_cell() -> Div {
     div()
@@ -202,14 +202,30 @@ impl TableDelegate for FolderTable {
     fn render_header(
         &mut self,
         _: &mut Window,
-        _: &mut Context<TableState<Self>>,
+        cx: &mut Context<TableState<Self>>,
     ) -> Stateful<Div> {
         let weak = self.workspace.clone();
+        let theme = gpui_component::Theme::global(cx);
         div()
             .id("header")
             .relative()
             .pl(px(FILE_TYPE_WIDTH))
-            .child(file_type_cell().child("类型"))
+            .child(
+                file_type_cell()
+                    .bg(theme.tokens.table_head)
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(1.))
+                            .bg(theme.table_row_border),
+                    )
+                    .child("类型"),
+            )
             .child(
                 div()
                     .absolute()
