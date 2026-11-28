@@ -31,6 +31,19 @@ pub trait TableDelegate: Sized + 'static {
         false
     }
 
+    /// Optional saved share of the space above column minima. Zero keeps a column at its minimum.
+    fn column_fill_weight(&self, col_ix: usize) -> Option<f32> {
+        None
+    }
+
+    /// Called when a fill-mode resize gesture ends, with weights in display order.
+    fn column_fill_weights_changed(
+        &mut self,
+        weights: impl Iterator<Item = f32>,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+    }
+
     /// Perform sort on the column at the given index.
     fn perform_sort(
         &mut self,

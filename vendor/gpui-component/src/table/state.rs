@@ -694,10 +694,16 @@ where
                 let column = self.delegate().column(col_ix, cx);
                 ColGroup {
                     fill_weight: if self.delegate.fill_column_widths() {
-                        self.col_groups
-                            .iter()
-                            .find(|g| g.column.key == column.key)
-                            .map_or(f32::from(column.width).max(1.), |g| g.fill_weight)
+                        self.delegate
+                            .column_fill_weight(col_ix)
+                            .filter(|weight| weight.is_finite() && *weight >= 0.)
+                            .or_else(|| {
+                                self.col_groups
+                                    .iter()
+                                    .find(|g| g.column.key == column.key)
+                                    .map(|g| g.fill_weight)
+                            })
+                            .unwrap_or_else(|| f32::from(column.width).max(1.))
                     } else {
                         0.
                     },
@@ -1617,6 +1623,12 @@ where
 
                     view.resizing_col = None;
 
+                    if view.delegate.fill_column_widths() {
+                        view.delegate.column_fill_weights_changed(
+                            view.col_groups.iter().map(|group| group.fill_weight),
+                            cx,
+                        );
+                    }
                     let new_widths = view.col_groups.iter().map(|g| g.width).collect();
                     cx.emit(TableEvent::ColumnWidthsChanged(new_widths));
                     cx.notify();

@@ -162,6 +162,8 @@ pub struct Preferences {
     pub right_width: f32,
     /// Visible folder columns in display order. The empty key denotes the filename.
     pub folder_columns: Vec<String>,
+    /// Relative shares of space above the minimum width, including hidden columns.
+    pub folder_column_weights: std::collections::BTreeMap<String, f32>,
     pub sort_descending: bool,
     pub sort_by: crate::file_order::SortBy,
     pub bookmarks: Vec<PathBuf>,
@@ -231,6 +233,7 @@ impl Default for Preferences {
             folder_columns: ["", "title", "authors", "year", "publication"]
                 .map(str::to_owned)
                 .to_vec(),
+            folder_column_weights: Default::default(),
             sort_descending: false,
             sort_by: Default::default(),
             bookmarks: vec![],

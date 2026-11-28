@@ -112,6 +112,7 @@ struct FolderTable {
     workspace: WeakEntity<Workspace>,
     folder: PathBuf,
     columns: Vec<String>,
+    weights: BTreeMap<String, f32>,
 }
 
 impl FolderTable {
@@ -147,6 +148,27 @@ impl TableDelegate for FolderTable {
 
     fn fill_column_widths(&self) -> bool {
         true
+    }
+
+    fn column_fill_weight(&self, col: usize) -> Option<f32> {
+        self.weights.get(&self.columns[col]).copied()
+    }
+
+    fn column_fill_weights_changed(
+        &mut self,
+        weights: impl Iterator<Item = f32>,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        self.weights
+            .extend(self.columns.iter().cloned().zip(weights));
+        let _ = self.workspace.update(cx, |workspace, cx| {
+            workspace
+                .ui
+                .prefs
+                .folder_column_weights
+                .clone_from(&self.weights);
+            workspace.persist_workspace(cx);
+        });
     }
 
     fn render_last_empty_col(
@@ -315,6 +337,7 @@ impl Workspace {
                 workspace,
                 folder,
                 columns: columns.clone(),
+                weights: self.ui.prefs.folder_column_weights.clone(),
             };
             cx.new(|cx| {
                 TableState::new(delegate, window, cx)
@@ -427,6 +450,53 @@ mod tests {
         assert!(resized.right() > first.right());
         assert!((second.right() - original_second.right()).abs() <= px(1.));
         assert!((last.right() - table.right()).abs() <= px(1.));
+        let saved = inkstone_core::preferences::Preferences::load(
+            &root.path().join(".inkstone-workspace.json"),
+        );
+        assert!(saved.folder_column_weights[""] > saved.folder_column_weights["title"]);
+        let check_widths = |visual: &mut VisualTestContext| {
+            visual.run_until_parked();
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            let [filename, title, ..] = headers(visual);
+            assert!((filename.size.width - resized.size.width).abs() <= px(1.));
+            assert!((title.size.width - second.size.width).abs() <= px(1.));
+        };
+        handle
+            .update(&mut visual, |w, _, cx| {
+                w.ui.prefs.folder_columns.remove(0);
+                cx.notify();
+            })
+            .unwrap();
+        visual.run_until_parked();
+        handle
+            .update(&mut visual, |w, _, cx| {
+                w.ui.prefs.folder_columns.insert(0, String::new());
+                cx.notify();
+            })
+            .unwrap();
+        check_widths(&mut visual);
+
+        handle
+            .update(&mut visual, |w, _, cx| {
+                w.ui.tree_active = Some("subfolder".into());
+                cx.notify();
+            })
+            .unwrap();
+        check_widths(&mut visual);
+        handle
+            .update(&mut visual, |w, _, cx| {
+                assert_eq!(
+                    w.folder_metadata.folder.as_deref(),
+                    Some(Path::new("subfolder"))
+                );
+                w.folder_metadata = Metadata::default();
+                w.ui.prefs = saved;
+                w.ui.tree_active = None;
+                cx.notify();
+            })
+            .unwrap();
+        check_widths(&mut visual);
+
         let from = second.center();
         let to = point(first.left() + px(12.), first.center().y);
         visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
