@@ -103,11 +103,13 @@ fn bitmap(
 
 enum Command {
     Layout,
+    Outline,
     Render(Request),
     Thumbnail(i32),
     Search(u64, String),
 }
 enum Response {
+    Outline(Vec<(String, i32)>),
     Layout(Result<Layout, String>),
     Page(Request, Result<Arc<Page>, String>),
     Matches(u64, Result<Vec<Hit>, String>),
@@ -163,6 +165,15 @@ fn worker(
                         .map_err(Clone::clone)
                         .and_then(|doc| Layout::read(doc).map_err(|e| e.to_string()));
                     if results.send_blocking(Response::Layout(layout)).is_err() {
+                        return;
+                    }
+                }
+                Command::Outline => {
+                    let entries = document
+                        .as_ref()
+                        .map(sidebar::read_outline)
+                        .unwrap_or_default();
+                    if results.send_blocking(Response::Outline(entries)).is_err() {
                         return;
                     }
                 }
@@ -349,6 +360,7 @@ impl Reader {
                 if this
                     .update(cx, |reader: &mut Self, cx| {
                         match response {
+                            Response::Outline(entries) => reader.sidebar.outline = Some(entries),
                             Response::Layout(result) => match result {
                                 Ok(layout) => {
                                     reader.count = layout.count();

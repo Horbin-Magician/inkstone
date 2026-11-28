@@ -14,8 +14,34 @@ type Thumbnail = Option<Result<Arc<RenderImage>, String>>;
 pub(super) struct Sidebar {
     pub(super) open: bool,
     tab: SidebarTab,
+    outline_requested: bool,
+    pub(super) outline: Option<Vec<(String, i32)>>,
     scroll: UniformListScrollHandle,
     pub(super) thumbnails: BTreeMap<i32, Thumbnail>,
+}
+
+pub(super) fn read_outline(doc: &PdfDocument<'_>) -> Vec<(String, i32)> {
+    let count = doc.pages().len();
+    doc.bookmarks()
+        .iter()
+        .filter_map(|bookmark| {
+            let index = bookmark
+                .destination()
+                .and_then(|d| d.page_index().ok())
+                .or_else(|| {
+                    bookmark
+                        .action()?
+                        .as_local_destination_action()?
+                        .destination()
+                        .ok()?
+                        .page_index()
+                        .ok()
+                })?;
+            (0..count)
+                .contains(&index)
+                .then_some((bookmark.title()?, index))
+        })
+        .collect()
 }
 
 impl Sidebar {
@@ -74,6 +100,10 @@ impl Reader {
                     .toggled(self.sidebar.tab == tab)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.sidebar.tab = tab;
+                        if tab == SidebarTab::Outline && !this.sidebar.outline_requested {
+                            this.sidebar.outline_requested = true;
+                            let _ = this.requests.send(Command::Outline);
+                        }
                         this.reveal_thumbnail();
                         cx.notify();
                     })),
@@ -97,11 +127,11 @@ impl Reader {
                     .overflow_y_scroll()
                     .min_h_0()
                     .px_2();
-                if let Some(layout) = &self.layout {
-                    if layout.outline.is_empty() {
+                if let Some(entries) = &self.sidebar.outline {
+                    if entries.is_empty() {
                         outline = outline.child("此 PDF 没有目录");
                     }
-                    for (i, (title, page)) in layout.outline.iter().enumerate() {
+                    for (i, (title, page)) in entries.iter().enumerate() {
                         let index = *page;
                         outline = outline.child(
                             div()
@@ -118,6 +148,8 @@ impl Reader {
                                 })),
                         );
                     }
+                } else {
+                    outline = outline.child("正在加载目录…");
                 }
                 panel.child(outline)
             }

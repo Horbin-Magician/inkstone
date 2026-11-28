@@ -5,40 +5,21 @@ const GAP: f32 = 8.;
 pub(super) struct Layout {
     // Cumulative page heights at unit width; gaps stay constant when zooming.
     heights: Vec<f64>,
-    pub(super) outline: Vec<(String, i32)>,
 }
 
 impl Layout {
     pub(super) fn read(doc: &PdfDocument<'_>) -> anyhow::Result<Self> {
-        let mut heights = vec![0.];
-        for rect in doc.pages().page_sizes()? {
+        let pages = doc.pages();
+        let mut heights = Vec::with_capacity(pages.len() as usize + 1);
+        heights.push(0.);
+        for index in pages.as_range() {
+            let rect = pages.page_size(index)?;
             let height = f64::from(rect.height().value) / f64::from(rect.width().value);
             anyhow::ensure!(height.is_finite() && height > 0., "无效的页面尺寸");
             heights.push(heights.last().unwrap() + height);
         }
         anyhow::ensure!(heights.len() > 1, "PDF 没有页面");
-        let outline = doc
-            .bookmarks()
-            .iter()
-            .filter_map(|bookmark| {
-                let index = bookmark
-                    .destination()
-                    .and_then(|d| d.page_index().ok())
-                    .or_else(|| {
-                        bookmark
-                            .action()?
-                            .as_local_destination_action()?
-                            .destination()
-                            .ok()?
-                            .page_index()
-                            .ok()
-                    })?;
-                (0..doc.pages().len())
-                    .contains(&index)
-                    .then_some((bookmark.title()?, index))
-            })
-            .collect();
-        Ok(Self { heights, outline })
+        Ok(Self { heights })
     }
 
     pub(super) fn count(&self) -> i32 {
