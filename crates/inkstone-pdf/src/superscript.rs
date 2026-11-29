@@ -1,4 +1,5 @@
 //! Recover detached exponents only when the PDF text layer confirms the entire physical line.
+mod letters;
 mod notes;
 mod positioned;
 mod scientific;
@@ -407,6 +408,7 @@ pub(super) fn restore(
         && !STACKED.is_match(markdown)
         && !notes::MARKERS.is_match(markdown)
         && !markdown.contains("10")
+        && !letters::has_candidate(markdown)
     {
         return Ok(markdown.into());
     }
@@ -429,7 +431,8 @@ pub(super) fn restore(
         let stacked = STACKED.is_match(body);
         let notes = notes::MARKERS.is_match(body);
         let powers = scientific::has_candidate(body);
-        if (DETACHED.is_match(body) || byline || stacked || notes || powers)
+        let letters = letters::has_candidate(body);
+        if (DETACHED.is_match(body) || byline || stacked || notes || powers || letters)
             && let Some(number) = number
             && let Ok(page) = doc.pages().get(number - 1)
             && let Ok(text) = page.text()
@@ -440,10 +443,17 @@ pub(super) fn restore(
                 Default::default()
             };
             let lines = candidate_lines(&text, &fonts);
-            let physical = if notes || powers {
+            let physical = if notes || powers || letters {
                 positioned::lines(&text)
             } else {
                 Vec::new()
+            };
+            let letter_body;
+            let body = if letters {
+                letter_body = letters::restore(body, &physical);
+                letter_body.as_str()
+            } else {
+                body
             };
             let body = if powers {
                 scientific::restore(body, &physical)

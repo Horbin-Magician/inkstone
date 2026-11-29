@@ -96,7 +96,7 @@ fn script_char(ch: char, offset: i8) -> char {
 }
 
 fn context(s: impl Iterator<Item = char>) -> String {
-    s.filter(|c| !c.is_whitespace() && !"$*~\\".contains(*c))
+    s.filter(|c| !c.is_whitespace() && !"$_{}*~\\".contains(*c))
         .take(14)
         .collect()
 }
