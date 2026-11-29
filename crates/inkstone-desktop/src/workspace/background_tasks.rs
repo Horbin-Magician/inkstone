@@ -15,7 +15,7 @@ type Retry = Rc<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
 
 pub(super) struct Progress {
     cancelled: Arc<AtomicBool>,
-    stages: async_channel::Sender<&'static str>,
+    stages: async_channel::Sender<(&'static str, Option<f32>)>,
 }
 impl Progress {
     pub fn check(&self) -> anyhow::Result<()> {
@@ -23,9 +23,12 @@ impl Progress {
         Ok(())
     }
     pub fn stage(&self, label: &'static str) -> anyhow::Result<()> {
+        self.report(label, None)
+    }
+    pub fn report(&self, label: &'static str, fraction: Option<f32>) -> anyhow::Result<()> {
         self.check()?;
         self.stages
-            .try_send(label)
+            .try_send((label, fraction))
             .map_err(|_| anyhow::anyhow!("工作区已关闭"))
     }
 }
@@ -42,6 +45,7 @@ struct Job {
     key: String,
     label: String,
     state: State,
+    fraction: Option<f32>,
     cancelled: Arc<AtomicBool>,
     start: Option<Start>,
     retry: Retry,
@@ -58,6 +62,17 @@ pub(super) struct Queue {
 impl Queue {
     pub fn active_count(&self) -> usize {
         self.active_keys.len()
+    }
+
+    pub fn progress(&self, key: &str) -> Option<f32> {
+        if !self.active_keys.contains(key) {
+            return None;
+        }
+        self.jobs
+            .values()
+            .rev()
+            .find(|job| job.key == key)
+            .and_then(|job| job.fraction)
     }
 
     pub fn reset(&mut self) {
@@ -128,12 +143,13 @@ impl Workspace {
                 })
             });
             cx.spawn(async move |this, cx| {
-                while let Ok(label) = updates.recv().await {
+                while let Ok((label, fraction)) = updates.recv().await {
                     let _ = this.update(cx, |this, cx| {
                         if let Some(job) = this.background_tasks.jobs.get_mut(&id)
                             && matches!(job.state, State::Running(_))
                         {
                             job.state = State::Running(label);
+                            job.fraction = fraction;
                             cx.notify();
                         }
                     });
@@ -171,6 +187,7 @@ impl Workspace {
                 key,
                 label,
                 state: State::Queued,
+                fraction: None,
                 cancelled,
                 start: Some(start),
                 retry: Rc::new(retry),

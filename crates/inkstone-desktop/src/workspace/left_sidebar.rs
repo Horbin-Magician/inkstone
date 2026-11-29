@@ -321,7 +321,7 @@ impl Workspace {
         let root_row_count = guide_depths.len();
         let generation = self.generation;
         let folder_list_mode = self.ui.folder_files.is_some();
-        let file_tree = Tree::new(&self.tree, move |i, entry, _, _, _| {
+        let file_tree = Tree::new(&self.tree, move |i, entry, _, _, cx| {
             let path = PathBuf::from(entry.item().id.as_ref());
             let folder = entry.is_folder();
             let show_chevron = folder
@@ -393,7 +393,12 @@ impl Workspace {
                         .min_w_0()
                         .w_full()
                         .pl(px(entry.depth() as f32 * 17.))
-                        .when(!folder, |row| row.child(ui::file_type_indicator(&path)))
+                        .when(!folder, |row| {
+                            row.children(
+                                weak.upgrade()
+                                    .map(|w| w.read(cx).file_type_indicator(&path)),
+                            )
+                        })
                         .when(folder, |row| {
                             row.child(if show_chevron {
                                 icon(if entry.is_expanded() {

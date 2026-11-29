@@ -110,15 +110,18 @@ impl Workspace {
                     &options,
                     paper_title(&full).as_deref(),
                     |stage| {
-                        progress.stage(match stage {
-                            Stage::PrepareEngine => "准备本地引擎",
-                            Stage::RecognizeFormulas => "定位并识别独立公式 · 首次使用时下载模型",
-                            Stage::ExtractDocument => "解析文档 · 首次使用时下载所需模型",
-                        })
+                        let (label, fraction) = match stage {
+                            Stage::PrepareEngine => ("准备本地引擎", 0.15),
+                            Stage::RecognizeFormulas => {
+                                ("定位并识别独立公式 · 首次使用时下载模型", 0.35)
+                            }
+                            Stage::ExtractDocument => ("解析文档 · 首次使用时下载所需模型", 0.65),
+                        };
+                        progress.report(label, Some(fraction))
                     },
                     || progress.check(),
                 )?;
-                progress.stage("保存 Markdown 附件")?;
+                progress.report("保存 Markdown 附件", Some(0.90))?;
                 let attachment =
                     stage_markdown(&full, staged.path(), document, || progress.check())?;
                 Ok((attachment, stamp))

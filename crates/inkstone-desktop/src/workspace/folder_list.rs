@@ -351,7 +351,7 @@ impl TableDelegate for FolderTable {
         let indicator = self.workspace.upgrade().and_then(|w| {
             self.files(w.read(cx))
                 .get(row)
-                .map(|path| ui::file_type_indicator(path))
+                .map(|path| w.read(cx).file_type_indicator(path))
         });
         div()
             .relative()

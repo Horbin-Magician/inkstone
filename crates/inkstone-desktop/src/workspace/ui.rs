@@ -721,32 +721,72 @@ impl Workspace {
 
 pub(super) const ICON_SIZE: f32 = 18.;
 
-pub(super) fn file_type_indicator(path: &std::path::Path) -> AnyElement {
-    use inkstone_core::vault::attachments::{Kind, kind};
+impl Workspace {
+    pub(super) fn file_type_indicator(&self, path: &std::path::Path) -> AnyElement {
+        use inkstone_core::vault::attachments::{Kind, kind};
 
-    let (label, symbol) = if path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-    {
-        ("Markdown", "file-markdown")
-    } else {
-        match kind(path) {
-            Kind::Pdf => ("PDF", "file-pdf"),
-            Kind::Image => ("图片", "file-image"),
-            Kind::Media | Kind::Other => {
-                return div().flex_shrink_0().child("其他").into_any_element();
+        let (label, symbol) = if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        {
+            ("Markdown", "file-markdown")
+        } else {
+            match kind(path) {
+                Kind::Pdf => ("PDF", "file-pdf"),
+                Kind::Image => ("图片", "file-image"),
+                Kind::Media | Kind::Other => {
+                    return div().flex_shrink_0().child("其他").into_any_element();
+                }
             }
-        }
-    };
-    div()
-        .id("file-type")
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .aria_label(label)
-        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
-        .child(icon(symbol))
-        .into_any_element()
+        };
+        let glyph = if symbol == "file-pdf" {
+            let fill = self
+                .background_tasks
+                .progress(&format!("pdf-parse-{path:?}"))
+                .unwrap_or_else(|| {
+                    if self.vault.as_ref().is_some_and(|vault| {
+                        inkstone_core::properties::parsed_markdown(&vault.root.join(path)).is_file()
+                    }) {
+                        1.
+                    } else {
+                        0.
+                    }
+                });
+            div()
+                .relative()
+                .size(px(ICON_SIZE))
+                .child(div().opacity(0.30).child(icon(symbol)))
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .w_full()
+                        .h(px(ICON_SIZE * fill))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .size(px(ICON_SIZE))
+                                .child(icon(symbol)),
+                        ),
+                )
+                .into_any_element()
+        } else {
+            icon(symbol).into_any_element()
+        };
+        div()
+            .id("file-type")
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .aria_label(label)
+            .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+            .child(glyph)
+            .into_any_element()
+    }
 }
 
 pub(super) fn icon(name: &str) -> Icon {
