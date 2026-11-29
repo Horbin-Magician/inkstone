@@ -10,7 +10,7 @@ python -m unittest discover -s packaging -p "test_*.py"
 
 输出目录必须不存在。脚本每次先构建 release，再复制当前产物，禁止复用手工指定的旧二进制。
 Windows 需要 MSVC C++ Build Tools、Windows SDK 和 NSIS 3（可通过 `NSIS_MAKENSIS` 指定 makensis.exe）。
-产物为 x64 便携 ZIP、当前用户安装器 EXE；使用静态 C 运行库，无需另装 Visual C++ 运行库。安装器无需管理员权限，卸载保留用户创建的文件及应用数据。
+产物为 x64 便携 ZIP、当前用户安装器 EXE；随包附带 x64 Visual C++ 运行库 DLL，无需另装 Visual C++ 运行库。安装器无需管理员权限，卸载保留用户创建的文件及应用数据。
 Windows 程序内嵌多尺寸应用图标；安装器和卸载器使用同一图标。安装时创建当前用户的桌面与开始菜单快捷方式，卸载时移除这两个快捷方式。
 更新图标原稿后，安装 Pillow 并运行 `python packaging/windows/generate_icon.py`，重新生成并提交 `crates/inkstone-desktop/assets/inkstone.ico`。生成器去除原稿为 macOS Dock 预留的透明边距，保持图案比例，并输出 16–256 像素的 Windows 图标（含常见缩放比例需要的 20、40、96 像素）。正常构建使用已提交的 ICO，无需 Pillow。
 macOS 仅提供 Apple Silicon 构建，需要 Xcode Command Line Tools，输出 DMG 和 app.tar.gz；未配置 Apple 凭据时应用使用临时签名。

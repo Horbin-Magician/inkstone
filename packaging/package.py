@@ -91,6 +91,25 @@ def prepare_dmg(stage, image):
     verify(image, manifest=".resources.json")
 
 
+def stage_windows_runtime(stage, uninstall_include):
+    installer = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer"
+    paths = subprocess.check_output([
+        str(installer / "vswhere.exe"), "-latest", "-products", "*",
+        "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+        "-find", r"VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll", "-utf8",
+    ], encoding="utf-8").splitlines()
+    if not paths:
+        raise ValueError("Install the x64 Visual C++ redistributable files in Visual Studio")
+    runtimes = [Path(path).parent for path in paths]
+    runtime = max(runtimes, key=lambda p: tuple(map(int, p.parents[1].name.split("."))))
+    libraries = sorted(runtime.glob("*.dll"))
+    for library in libraries:
+        shutil.copy2(library, stage)
+    uninstall_include.write_text(
+        "".join(f'Delete "$INSTDIR\\{library.name}"\n' for library in libraries), encoding="utf-8"
+    )
+
+
 def package(output, signed=False):
     system = platform.system()
     host = subprocess.check_output(["rustc", "-vV"], text=True).split("host: ")[1].splitlines()[0]
@@ -120,15 +139,11 @@ def package(output, signed=False):
     stage = output / "stage"
     stage.mkdir()
     if system == "Windows":
-        # Explicit --target keeps this flag off host proc-macro/build-script crates.
-        # Static CRT makes the portable archive usable without a VC++ installation.
-        subprocess.run([
-            "cargo", "build", "--release", "--locked", "--bin", "inkstone", "--target", host,
-            "--target-dir", str(ROOT / "target"),
-        ], cwd=ROOT, check=True, env={
-            **os.environ,
-            "CARGO_ENCODED_RUSTFLAGS": "-C\x1ftarget-feature=+crt-static",
-        })
+        # ONNX Runtime's prebuilt Windows library requires the dynamic MSVC runtime.
+        run("cargo", "build", "--release", "--locked", "--bin", "inkstone", "--target", host,
+            "--target-dir", ROOT / "target")
+        uninstall_include = output / "windows-runtime-uninstall.nsh"
+        stage_windows_runtime(stage, uninstall_include)
         run(sys.executable, ROOT / "packaging/pdfium.py", "win-x64", stage)
         shutil.copy2(ROOT / "target" / host / "release/inkstone.exe", stage)
     else:
@@ -150,7 +165,8 @@ def package(output, signed=False):
                 if path.is_file():
                     archive.write(path, path.relative_to(stage))
         run(compiler, "/INPUTCHARSET", "UTF8", f"/DVERSION={version}", f"/DSTAGE={stage}",
-            f"/DOUTPUT={output / (stem + '-setup.exe')}", ROOT / "packaging/windows/installer.nsi")
+            f"/DRUNTIME_UNINSTALL={uninstall_include}", f"/DOUTPUT={output / (stem + '-setup.exe')}", ROOT / "packaging/windows/installer.nsi")
+        uninstall_include.unlink()
     else:
         with tarfile.open(output / f"{stem}.app.tar.gz", "w:gz") as archive:
             for path in sorted(stage.iterdir()):
