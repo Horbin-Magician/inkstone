@@ -119,7 +119,7 @@ enum Response {
     Thumbnail(i32, Result<Arc<RenderImage>, String>),
 }
 
-fn open_pdf(path: &Path) -> Result<PdfDocument<'static>, String> {
+pub(super) fn open_pdf(path: &Path) -> Result<PdfDocument<'static>, String> {
     static ENGINE: OnceLock<Result<Pdfium, String>> = OnceLock::new();
     let engine = ENGINE.get_or_init(|| {
         let library = std::env::current_exe()

@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 async-channel = "=2.5.0"
 pdfium-render = { version = "=0.9.6", default-features = false, features = ["pdfium_8125", "thread_safe"] }
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "download-binaries", "tls-native", "api-24"] }
 inkstone-agent.workspace = true
 inkstone-core = { workspace = true, features = ["graphics"] }
 gpui.workspace = true

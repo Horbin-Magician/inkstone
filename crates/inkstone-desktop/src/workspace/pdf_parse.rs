@@ -103,7 +103,7 @@ impl Workspace {
                 xberg::install(|| progress.check())?;
                 let staged = tempfile::tempdir()?;
                 let records = if formulas {
-                    progress.stage("定位并识别独立公式 · 首次使用时下载运行环境和模型")?;
+                    progress.stage("定位并识别独立公式 · 首次使用时下载模型")?;
                     formula::recognize(&full, staged.path(), || progress.check())?
                 } else {
                     Vec::new()
@@ -195,7 +195,7 @@ impl Workspace {
             (
                 "pdf-formula-row",
                 "独立公式",
-                "生成可编辑 LaTeX 并保留原式截图。首次下载运行环境、版面模型和约 179 MB 的公式模型",
+                "生成可编辑 LaTeX 并保留原式截图。首次下载版面模型和约 179 MB 的公式模型",
                 prefs.pdf_formulas,
             ),
             (
