@@ -173,7 +173,7 @@ impl Workspace {
             (
                 "pdf-ocr-row",
                 "中文扫描识别",
-                "识别扫描页中的中英文文字。约 21 MB",
+                "识别扫描页中的中英文文字。约 31 MB",
                 prefs.pdf_ocr,
             ),
         ] {

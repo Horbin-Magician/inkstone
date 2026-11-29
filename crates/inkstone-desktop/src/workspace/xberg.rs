@@ -186,7 +186,7 @@ pub(super) fn extract(
         ]);
     }
     if ocr {
-        command.args(["--config-json", r#"{"ocr":{"backend":"paddle-ocr","language":"ch","paddle_ocr_settings":{"model_version":"pp-ocrv5","model_tier":"mobile"}}}"#, "--ocr-scanned-pages"]);
+        command.args(["--config-json", r#"{"ocr":{"backend":"paddle-ocr","language":"ch","paddle_ocr_settings":{"model_version":"pp-ocrv6","model_tier":"small"}}}"#, "--ocr-scanned-pages"]);
     } else {
         command.args(["--ocr", "false"]);
     }
