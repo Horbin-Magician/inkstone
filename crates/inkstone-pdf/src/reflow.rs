@@ -66,9 +66,19 @@ pub(super) fn restore(
         return Ok(markdown);
     };
     let mut joins = HashSet::new();
+    let mut urls = HashSet::new();
     let mut previous: Option<SourceLine> = None;
     for page in doc.pages().iter() {
         check()?;
+        for link in page.links().iter() {
+            if let Some(action) = link.action()
+                && let Some(action) = action.as_uri_action()
+                && let Ok(uri) = action.uri()
+                && uri.starts_with("https://doi.org/")
+            {
+                urls.insert(uri);
+            }
+        }
         let Some(lines) = body_lines(&page) else {
             previous = None;
             continue;
@@ -88,7 +98,42 @@ pub(super) fn restore(
             previous = Some(line);
         }
     }
-    Ok(join_prose(&markdown, &joins))
+    Ok(join_prose(&repair_dois(&markdown, &urls), &joins))
+}
+
+// Typeset links may wrap in the middle of the identifier, even across a blank line.
+fn repair_dois(markdown: &str, urls: &HashSet<String>) -> String {
+    let mut output = String::new();
+    let mut end = 0;
+    for (start, _) in markdown.match_indices("https://doi.org/") {
+        let text = &markdown[start..];
+        let prefix = text.split_whitespace().next().unwrap();
+        let mut matches = urls
+            .iter()
+            .filter(|url| url.len() > prefix.len() && url.starts_with(prefix))
+            .filter_map(|url| {
+                let mut chars = text.char_indices().filter(|(_, c)| !c.is_whitespace());
+                let mut length = 0;
+                for expected in url.chars() {
+                    let (offset, actual) = chars.next()?;
+                    if actual != expected {
+                        return None;
+                    }
+                    length = offset + actual.len_utf8();
+                }
+                Some((url, length))
+            });
+        if let Some((url, length)) = matches.next()
+            && matches.next().is_none()
+            && start >= end
+        {
+            output.push_str(&markdown[end..start]);
+            output.push_str(url);
+            end = start + length;
+        }
+    }
+    output.push_str(&markdown[end..]);
+    output
 }
 
 fn prose(block: &str) -> bool {
@@ -130,6 +175,16 @@ fn join_prose(markdown: &str, joins: &HashSet<Boundary>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repairs_only_urls_confirmed_by_embedded_links() {
+        let urls = HashSet::from([String::from("https://doi.org/10.1017/jfm.2018.160")]);
+        let before =
+            "See https://doi.org/10.1017/jfm.20\n\n18.160 and https://doi.org/10.1/ other.";
+        assert_eq!(
+            repair_dois(before, &urls),
+            "See https://doi.org/10.1017/jfm.2018.160 and https://doi.org/10.1/ other."
+        );
+    }
     #[test]
     fn keeps_caption_with_figure_and_requires_source_evidence() {
         let a = "A sentence is interrupted at the end of the";
