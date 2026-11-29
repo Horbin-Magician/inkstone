@@ -430,8 +430,15 @@ impl ToolHost {
                     json!({"source":source,"text":&note.text[start..end],"next_start":end,"total_bytes":note.text.len()}),
                 )
             }
-            "propose_changes" | "propose_replacements" => {
-                let edits = args["changes"].as_array().context("缺少 changes")?;
+            "create_note" | "propose_changes" | "propose_replacements" => {
+                let edits = if name == "create_note" {
+                    std::slice::from_ref(&args)
+                } else {
+                    args["changes"]
+                        .as_array()
+                        .context("缺少 changes")?
+                        .as_slice()
+                };
                 if edits.is_empty() || edits.len() > 100 {
                     bail!("一次最多提出 100 篇修改");
                 }
@@ -467,7 +474,15 @@ impl ToolHost {
                             .as_str()
                             .context("缺少完整 content")?
                             .to_owned();
-                        let before = if let Some((text, range)) = self.overrides.get(&path) {
+                        let before = if name == "create_note" {
+                            if self.overrides.contains_key(&path)
+                                || self.index.notes.contains_key(&path)
+                                || self.vault.path(&path)?.try_exists()?
+                            {
+                                bail!("目标笔记已存在，请选择其他路径");
+                            }
+                            None
+                        } else if let Some((text, range)) = self.overrides.get(&path) {
                             if !self.fully_read(&path) {
                                 bail!("必须先完整读取目标笔记（使用 next_start 继续读取）");
                             }
@@ -561,6 +576,12 @@ pub fn definitions() -> Vec<Value> {
             "分页查看双链及反链",
             json!({"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"}}),
             vec!["path"],
+        ),
+        (
+            "create_note",
+            "提出新建 Markdown 笔记供用户审阅。path 为授权范围内尚不存在的库内相对路径（含 .md），content 为完整正文。用户接受后才创建。",
+            json!({"path":{"type":"string"},"content":{"type":"string"}}),
+            vec!["path", "content"],
         ),
         (
             "propose_replacements",
@@ -779,6 +800,38 @@ mod tests {
             Some("new note")
         );
         assert_eq!(vault.read(Path::new("other.md")).unwrap(), None);
+    }
+    #[test]
+    fn create_note_only_proposes_new_paths_in_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir(&root).unwrap();
+        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
+        vault.create(Path::new("计划/已有.md"), "").unwrap();
+        let mut host = ToolHost::new(
+            vault.clone(),
+            Scope::Folder("计划".into()),
+            vec!["计划/私人".into()],
+            None,
+        )
+        .unwrap();
+        host.call("read_note", json!({"path":"计划/已有.md"}))
+            .unwrap();
+        for path in ["计划/已有.md", "其他.md", "计划/私人/a.md", "计划/a.pdf"] {
+            assert!(
+                host.call("create_note", json!({"path":path,"content":"正文"}))
+                    .is_err()
+            );
+        }
+        let path = Path::new("计划/下周.md");
+        let args = json!({"path":path,"content":"# 下周"});
+        host.call("create_note", args.clone()).unwrap();
+        assert!(host.call("create_note", args).is_err());
+        assert_eq!(host.proposals.len(), 1);
+        assert_eq!(host.proposals[0].changes[0].before, None);
+        assert_eq!(vault.read(path).unwrap(), None);
+        host.proposals[0].apply(&vault, || false);
+        assert_eq!(vault.read(path).unwrap().as_deref(), Some("# 下周"));
     }
     #[test]
     fn scope_blocks_escape_and_exclusions() {
