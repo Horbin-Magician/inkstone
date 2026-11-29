@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/inkstone-core", "crates/inkstone-desktop", "crates/inkstone-agent", "crates/inkstone-pdf"]
-default-members = ["crates/inkstone-core", "crates/inkstone-desktop", "crates/inkstone-agent", "crates/inkstone-pdf"]
 exclude = ["vendor/gpui-base", "vendor/gpui-component", "vendor/markdown"]
 
 [workspace.package]
