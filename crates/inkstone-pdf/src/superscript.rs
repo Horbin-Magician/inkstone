@@ -7,6 +7,10 @@ static DETACHED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^(?P<block>(?:[−+\-]?[0-9]{1,2}|′)(?: (?:[−+\-]?[0-9]{1,2}|′)){0,3})\r?\n\r?\n| (?P<inline>−[1-9]) ").unwrap()
 });
 
+static BYLINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^\*\*((?:[0-9]{1,2} ){2,})([^*\r\n]+)\*\*\r?\n\r?\n((?:- \*\*[^*\r\n]+\*\*(?:\r?\n|$))+)").unwrap()
+});
+
 const NORMAL: &str = "0123456789−-+";
 const RAISED: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁻⁺";
 
@@ -256,12 +260,55 @@ fn repair_page(text: &str, lines: &[Line]) -> String {
     output
 }
 
+fn restore_byline(text: &str, lines: &[Line]) -> String {
+    let Some(found) = BYLINE.captures(text) else {
+        return text.to_owned();
+    };
+    let names: Vec<_> = std::iter::once(&found[2])
+        .chain(
+            found[3]
+                .lines()
+                .filter_map(|s| s.strip_prefix("- **")?.strip_suffix("**")),
+        )
+        .collect();
+    let numbers: Vec<_> = found[1].split_whitespace().collect();
+    if names.len() != numbers.len() {
+        return text.to_owned();
+    }
+    let byline = names
+        .iter()
+        .zip(numbers)
+        .map(|(name, number)| {
+            let number: String = number
+                .chars()
+                .filter_map(|c| RAISED.chars().nth(c.to_digit(10)? as usize))
+                .collect();
+            format!("{name}{number}")
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let expected: String = byline.chars().filter(|c| !c.is_whitespace()).collect();
+    if !lines.iter().any(|line| {
+        line.glyphs
+            .iter()
+            .map(Glyph::displayed)
+            .filter(|c| !c.is_whitespace())
+            .eq(expected.chars())
+    }) {
+        return text.to_owned();
+    }
+    let m = found.get(0).unwrap();
+    let mut output = text.to_owned();
+    output.replace_range(m.start()..m.start() + m.as_str().trim_end().len(), &byline);
+    output
+}
+
 pub(super) fn restore(
     markdown: &str,
     source: &std::path::Path,
     check: impl Fn() -> anyhow::Result<()>,
 ) -> anyhow::Result<String> {
-    if !DETACHED.is_match(markdown) {
+    if !DETACHED.is_match(markdown) && !BYLINE.is_match(markdown) {
         return Ok(markdown.into());
     }
     let Ok(doc) = crate::open_pdf(source) else {
@@ -279,12 +326,19 @@ pub(super) fn restore(
             .map_or(markdown.len(), |next| next.get(0).unwrap().start());
         let body = &markdown[boundary..offset];
         let number = marker[1].parse::<i32>().ok().filter(|&n| n > 0);
-        if DETACHED.is_match(body)
+        let byline = number == Some(1) && BYLINE.is_match(body);
+        if (DETACHED.is_match(body) || byline)
             && let Some(number) = number
             && let Ok(page) = doc.pages().get(number - 1)
             && let Ok(text) = page.text()
         {
-            output.push_str(&repair_page(body, &candidate_lines(&text)));
+            let lines = candidate_lines(&text);
+            let repaired = repair_page(body, &lines);
+            if byline {
+                output.push_str(&restore_byline(&repaired, &lines));
+            } else {
+                output.push_str(&repaired);
+            }
         } else {
             output.push_str(body);
         }
@@ -338,6 +392,18 @@ mod tests {
             repair_page(raw, &lines),
             "wind speed is set to 0 m s⁻¹. The domain extends 1.6 km³ along x.\n\n0 K m⁻¹ and 0.08 K m⁻¹ above."
         );
+    }
+
+    #[test]
+    fn restores_affiliation_numbers_when_the_whole_byline_matches() {
+        let raw = "**1 2 Alice Li**\n\n- **Bob Smith**\n\n## Abstract";
+        let line = source_line("Alice Li¹ · Bob Smith²", "");
+        assert_eq!(
+            restore_byline(raw, std::slice::from_ref(&line)),
+            "Alice Li¹ · Bob Smith²\n\n## Abstract"
+        );
+        let other = raw.replace("1 2", "2 1");
+        assert_eq!(restore_byline(&other, &[line]), other);
     }
 
     #[test]
