@@ -349,7 +349,7 @@ fn stage_markdown(
         encoder.finish()?;
         offset = target.end;
     }
-    file.write_all(body[offset..].as_bytes())?;
+    file.write_all(&body.as_bytes()[offset..])?;
     file.as_file().sync_all()?;
     Ok(file)
 }

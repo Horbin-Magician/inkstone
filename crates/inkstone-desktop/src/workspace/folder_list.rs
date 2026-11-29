@@ -358,11 +358,11 @@ impl TableDelegate for FolderTable {
             .pl(px(FILE_TYPE_WIDTH))
             .children(indicator.map(|icon| {
                 file_type_cell()
-                    .debug_selector(move || format!("folder-type-{row}").into())
+                    .debug_selector(move || format!("folder-type-{row}"))
                     .child(icon)
             }))
             .id(("folder-file", row))
-            .debug_selector(move || format!("folder-file-{row}").into())
+            .debug_selector(move || format!("folder-file-{row}"))
             .cursor_pointer()
             .rounded(px(5.))
             .border_b_0()

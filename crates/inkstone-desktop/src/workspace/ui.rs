@@ -1599,7 +1599,7 @@ impl Workspace {
                         let pinned = t.pinned;
                         div()
                             .id(("tab", t.id))
-                            .debug_selector(move || format!("workspace-tab-{tab_id}").into())
+                            .debug_selector(move || format!("workspace-tab-{tab_id}"))
                             .occlude()
                             .on_drop(cx.listener(
                                 |this, drag: &super::left_sidebar::DraggedFile, w, cx| {
