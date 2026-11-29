@@ -6,6 +6,7 @@ mod file_sync;
 mod file_writes;
 mod focus_reveal;
 mod folder_list;
+mod formula;
 mod history_catalog;
 mod left_sidebar;
 mod links;

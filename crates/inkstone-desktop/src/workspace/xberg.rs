@@ -13,17 +13,33 @@ pub(super) const VERSION: &str = "1.5.4";
 const MAC: &str = "xberg-cli-aarch64-apple-darwin";
 const WINDOWS: &str = "xberg-cli-x86_64-pc-windows-msvc";
 
-fn release() -> Result<(&'static str, &'static str, &'static str)> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => Ok((
+#[derive(Clone, Copy)]
+enum Binary {
+    Xberg,
+    Uv,
+}
+
+fn release(binary: Binary) -> Result<(&'static str, &'static str, &'static str)> {
+    match (std::env::consts::OS, std::env::consts::ARCH, binary) {
+        ("macos", "aarch64", Binary::Xberg) => Ok((
             MAC,
             "tar.gz",
             "f140fc79970e94dab5c483e3df1540128e9e03419787722586a5329ab38f8a5c",
         )),
-        ("windows", "x86_64") => Ok((
+        ("windows", "x86_64", Binary::Xberg) => Ok((
             WINDOWS,
             "zip",
             "916d7178eaad177da6da8895331763beababff986b86eaf66ff1312aba5c5131",
+        )),
+        ("macos", "aarch64", Binary::Uv) => Ok((
+            "uv-aarch64-apple-darwin",
+            "tar.gz",
+            "e419bf07533bdbf48795fc793601c834dd79db57a8c49ce8e25cfe3a8639958d",
+        )),
+        ("windows", "x86_64", Binary::Uv) => Ok((
+            "uv-x86_64-pc-windows-msvc",
+            "zip",
+            "297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683",
         )),
         _ => anyhow::bail!("当前平台暂无 Xberg 组件"),
     }
@@ -42,12 +58,15 @@ pub(super) fn installed() -> bool {
 }
 
 pub(super) fn install(check: impl Fn() -> Result<()>) -> Result<()> {
-    if installed() {
-        return Ok(());
-    }
-    let (folder, extension, expected) = release()?;
-    let root = component_dir();
-    fs::create_dir_all(&root)?;
+    install_binary(Binary::Xberg, check).map(|_| ())
+}
+
+pub(super) fn install_uv(check: impl Fn() -> Result<()>) -> Result<PathBuf> {
+    install_binary(Binary::Uv, check)
+}
+
+pub(super) fn lock_install(root: &Path, check: impl Fn() -> Result<()>) -> Result<fs::File> {
+    fs::create_dir_all(root)?;
     let lock = fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -63,13 +82,29 @@ pub(super) fn install(check: impl Fn() -> Result<()>) -> Result<()> {
             Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
         }
     }
-    if installed() {
-        return Ok(());
+    Ok(lock)
+}
+
+fn install_binary(binary: Binary, check: impl Fn() -> Result<()>) -> Result<PathBuf> {
+    let (name, version, repo, tag_prefix) = match binary {
+        Binary::Uv => ("uv", "0.13.10", "astral-sh/uv", ""),
+        Binary::Xberg => ("xberg", VERSION, "xberg-io/xberg", "v"),
+    };
+    let root = super::app_dir().join("components").join(name);
+    let filename = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let target = root.join(version).join(&filename);
+    if target.is_file() {
+        return Ok(target);
+    }
+    let (folder, extension, expected) = release(binary)?;
+    let _lock = lock_install(&root, &check)?;
+    if target.is_file() {
+        return Ok(target);
     }
     let temp = tempfile::tempdir_in(&root)?;
     let archive = temp.path().join(format!("engine.{extension}"));
     let url = format!(
-        "https://github.com/xberg-io/xberg/releases/download/v{VERSION}/{folder}.{extension}"
+        "https://github.com/{repo}/releases/download/{tag_prefix}{version}/{folder}.{extension}"
     );
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(600))
@@ -90,7 +125,7 @@ pub(super) fn install(check: impl Fn() -> Result<()>) -> Result<()> {
     drop(file);
     ensure!(
         format!("{:x}", hash.finalize()) == expected,
-        "Xberg 下载校验失败，请重试"
+        "组件下载校验失败，请重试"
     );
     // Both supported operating systems ship bsdtar with ZIP and gzip support.
     #[cfg(windows)]
@@ -99,22 +134,25 @@ pub(super) fn install(check: impl Fn() -> Result<()>) -> Result<()> {
     #[cfg(not(windows))]
     let tar = PathBuf::from("/usr/bin/tar");
     let mut unpack = Command::new(tar);
-    unpack.arg("-xf").arg(archive).arg("-C").arg(temp.path());
+    let unpacked = temp.path().join("unpacked");
+    fs::create_dir(&unpacked)?;
+    unpack.arg("-xf").arg(archive).arg("-C").arg(&unpacked);
     run(unpack, temp.path(), &check)?;
-    let payload = temp.path().join(folder);
-    let mut probe = Command::new(executable(&payload));
+    let nested = unpacked.join(folder);
+    let payload = if nested.join(&filename).is_file() {
+        nested
+    } else {
+        unpacked
+    };
+    let mut probe = Command::new(payload.join(filename));
     probe.arg("--version");
-    run(probe, temp.path(), &check).context("无法运行 Xberg 组件")?;
+    run(probe, temp.path(), &check).context("无法运行下载的组件")?;
     check()?;
-    if let Err(error) = fs::rename(payload, root.join(VERSION))
-        && !installed()
-    {
-        return Err(error.into());
-    }
-    Ok(())
+    fs::rename(payload, root.join(version))?;
+    Ok(target)
 }
 
-fn run(mut command: Command, dir: &Path, check: impl Fn() -> Result<()>) -> Result<()> {
+pub(super) fn run(mut command: Command, dir: &Path, check: impl Fn() -> Result<()>) -> Result<()> {
     let log = dir.join("stderr.log");
     #[cfg(windows)]
     {

@@ -88,6 +88,7 @@ impl Workspace {
         self.show_background_tasks(window, cx);
         let prefs = &self.ui.prefs;
         let (layout, tables, ocr) = (prefs.pdf_layout, prefs.pdf_tables, prefs.pdf_ocr);
+        let formulas = prefs.pdf_formulas;
         let target = path.clone();
         let retry = path.clone();
         let folder = prefs.locations.directory(Some(&path), false);
@@ -100,11 +101,23 @@ impl Workspace {
                 let stamp = std::fs::metadata(&full)?.modified()?;
                 progress.stage("准备本地引擎")?;
                 xberg::install(|| progress.check())?;
-                progress.stage("解析文档 · 首次使用时下载所需模型")?;
                 let staged = tempfile::tempdir()?;
-                let body = xberg::extract(&full, layout, tables, ocr, staged.path(), || {
+                let records = if formulas {
+                    progress.stage("定位并识别独立公式 · 首次使用时下载运行环境和模型")?;
+                    formula::recognize(&full, staged.path(), || progress.check())?
+                } else {
+                    Vec::new()
+                };
+                let input = if records.is_empty() {
+                    full.clone()
+                } else {
+                    staged.path().join("marked.pdf")
+                };
+                progress.stage("解析文档 · 首次使用时下载所需模型")?;
+                let body = xberg::extract(&input, layout, tables, ocr, staged.path(), || {
                     progress.check()
                 })?;
+                let body = formula::insert(body, &records);
                 let body = restore_paper_title(&full, body);
                 let (body, figures) =
                     link_figures(&vault, &folder, staged.path(), body, || progress.check())?;
@@ -180,6 +193,12 @@ impl Workspace {
                 prefs.pdf_tables,
             ),
             (
+                "pdf-formula-row",
+                "独立公式",
+                "生成可编辑 LaTeX 并保留原式截图。首次下载运行环境、版面模型和约 179 MB 的公式模型",
+                prefs.pdf_formulas,
+            ),
+            (
                 "pdf-ocr-row",
                 "中文扫描识别",
                 "识别扫描页中的中英文文字。约 31 MB",
@@ -203,6 +222,7 @@ impl Workspace {
                                 this.ui.prefs.pdf_layout = true;
                             }
                         }
+                        "pdf-formula-row" => this.ui.prefs.pdf_formulas = *value,
                         _ => this.ui.prefs.pdf_ocr = *value,
                     }
                     this.persist_workspace(cx);
@@ -256,8 +276,8 @@ impl Workspace {
                     .gap_2()
                     .child(self.settings_title("PDF 解析"))
                     .child(self.settings_group("本地组件", vec![engine]))
-                    .child(self.settings_group("按需模型 · 首次解析时下载", options))
-                    .child(self.settings_group("输出 Markdown", vec![output])),
+                    .child(self.settings_group("输出 Markdown", vec![output]))
+                    .child(self.settings_group("按需模型 · 首次解析时下载", options)),
             )
             .into_any_element()
     }
@@ -309,7 +329,7 @@ fn link_figures(
 ) -> anyhow::Result<(String, Option<tempfile::TempDir>)> {
     use std::sync::LazyLock;
     static FIGURE: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"(?m)^!\[\]\((image_[0-9]+\.(?:png|jpe?g|webp|gif|bmp|tiff?))\)\r?$")
+        regex::Regex::new(r"(?m)^(!\[\]|\[原式 · 第 [0-9]+ 页\])\(((?:image|formula)_[0-9]+\.(?:png|jpe?g|webp|gif|bmp|tiff?))\)\r?$")
             .unwrap()
     });
     let mut figures: Option<tempfile::TempDir> = None;
@@ -317,7 +337,7 @@ fn link_figures(
     let mut offset = 0;
     for image in FIGURE.captures_iter(&body) {
         check()?;
-        let name = &image[1];
+        let name = &image[2];
         let source = staged.join(name);
         if !source.is_file() {
             continue;
@@ -343,7 +363,8 @@ fn link_figures(
         let marker = image.get(0).unwrap();
         result.push_str(&body[offset..marker.start()]);
         result.push_str(&format!(
-            "![](./{}/{name})",
+            "{}(./{}/{name})",
+            &image[1],
             directory.file_name().unwrap().to_string_lossy()
         ));
         offset = marker.end();
@@ -470,6 +491,60 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"figure");
         drop(figures);
         assert!(!file.exists());
+    }
+
+    #[test]
+    #[ignore = "requires INKSTONE_FORMULA_PDF, downloads optional components"]
+    fn convert_formula_paper() -> anyhow::Result<()> {
+        let source = PathBuf::from(std::env::var("INKSTONE_FORMULA_PDF")?).canonicalize()?;
+        let temp = tempfile::tempdir()?;
+        let root = std::env::var_os("INKSTONE_FORMULA_OUTPUT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| temp.path().join("vault"));
+        std::fs::create_dir_all(&root)?;
+        let vault = Vault::open(&root, temp.path().join("recovery"))?;
+        let work = tempfile::tempdir()?;
+        let records = formula::recognize(&source, work.path(), || Ok(()))?;
+        assert!(!records.is_empty());
+        xberg::install(|| Ok(()))?;
+        let body = xberg::extract(
+            &work.path().join("marked.pdf"),
+            true,
+            true,
+            false,
+            work.path(),
+            || Ok(()),
+        )?;
+        let body = restore_paper_title(&source, formula::insert(body, &records));
+        let (body, assets) = link_figures(&vault, Path::new(""), work.path(), body, || Ok(()))?;
+        for (offset, _) in body.match_indices("[原式 · ") {
+            let end = body[..offset].trim_end().strip_suffix("$$").unwrap();
+            let (_, latex) = end.rsplit_once("\n$$\n").unwrap();
+            inkstone_core::graphics::prepare(
+                inkstone_core::graphics::Kind::BlockMath,
+                latex.trim(),
+                true,
+            )?;
+        }
+        assert_eq!(
+            body.lines()
+                .filter(|line| line.starts_with("[原式 · "))
+                .count(),
+            records.len()
+        );
+        for line in body.lines().filter(|line| line.starts_with("[原式 · ")) {
+            let (_, link) = line.split_once("](").unwrap();
+            assert!(root.join(link.trim_end_matches(')')).is_file());
+        }
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(root.join("自动识别.md"))
+            .and_then(|mut file| std::io::Write::write_all(&mut file, body.as_bytes()))?;
+        if let Some(dir) = assets {
+            let _ = dir.keep();
+        }
+        Ok(())
     }
 
     #[gpui::test]

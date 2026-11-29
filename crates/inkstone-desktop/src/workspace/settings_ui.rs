@@ -58,6 +58,7 @@ const SEARCH_SETTINGS: &[(usize, &str, &str, &str)] = &[
     ),
     (11, "pdf-layout-row", "论文版面", "双栏 阅读顺序"),
     (11, "pdf-table-row", "表格结构", "行列 单元格"),
+    (11, "pdf-formula-row", "独立公式", "LaTeX 数学 公式识别"),
     (11, "pdf-ocr-row", "中文扫描识别", "OCR PaddleOCR 扫描件"),
     (5, "interface-font-row", "界面字体", "font"),
     (5, "text-font-row", "正文字体", "font"),
