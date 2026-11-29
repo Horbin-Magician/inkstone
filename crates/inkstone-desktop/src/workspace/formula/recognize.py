@@ -4,6 +4,8 @@ import json
 import re
 import secrets
 import sys
+from collections import Counter
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
@@ -89,6 +91,77 @@ def restore_operators(formula, source_text):
     return formula
 
 
+# Use visible letters, numbers and commas as evidence. PDF text order alone
+# cannot reconstruct fractions, delimiters, superscripts or integral limits.
+def symbol_sequence(text):
+    return "".join(c for c in text if c.isalpha() or c.isdecimal() or c in ",′")
+
+
+GREEK = dict(zip(
+    "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split(),
+    "αβγδεζηθικλμνξοπρστυφχψω", strict=True,
+))
+GLYPHS = {**GREEK, **{name.capitalize(): char.upper() for name, char in GREEK.items()},
+          "varsigma": "ς", "varepsilon": "ε", "varphi": "φ", "vartheta": "ϑ",
+          "varpi": "ϖ", "varrho": "ϱ", "prime": "′"}
+
+
+def without_spacing(latex):
+    tokens = re.findall(r"\\[A-Za-z]+|\\.|[^\s]", latex)
+    return [t for t in tokens if t not in (r"\,", r"\!", r"\;", r"\:", "\\ ")]
+
+
+def latex_symbols(formula):
+    text = re.sub(r"\\([A-Za-z]+)", lambda m: GLYPHS.get(m[1], ""), formula)
+    text = re.sub(r"\\[,!;: ]", "", text)
+    return symbol_sequence(text.replace("'", "′"))
+
+
+def supported_change(before, after, source):
+    # Every changed symbol needs support in context, including the neighbors
+    # joined by a deletion. Missing glyphs in the PDF are common.
+    if before == after or not after:
+        return False
+    original = Counter(before)
+    revised = Counter(after)
+    native = Counter(source)
+    for c in original.keys() | revised.keys():
+        if abs(revised[c] - native[c]) > abs(original[c] - native[c]):
+            return False
+    for operation, _, _, start, end in SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
+        if operation != "equal":
+            left = after[max(0, start - 2):end]
+            right = after[start:end + 2]
+            contexts = [left, right] if start < end else [left + right]
+            if not any(len(fragment) >= 3 and fragment in source for fragment in contexts):
+                return False
+    return True
+
+
+def recognize_formula(engine, page, ink, scale):
+    source_text = page.get_textbox(ink)
+    source = symbol_sequence(source_text)
+
+    def read(at_scale):
+        latex, _ = engine(np.array(render(page, ink, at_scale)))
+        return restore_operators(latex.strip(), source_text)
+
+    first = read(scale)
+    before = latex_symbols(first)
+    native = Counter(source)
+    observed = Counter(before)
+    if (len(source) < 4 or not observed - native
+            or (observed & native).total() < .6 * len(before)):
+        return first
+    # Only replace the complete LaTeX tree when two independent resolutions
+    # agree on it (including scripts and fractions) and the text confirms the edit.
+    second = read(scale * 4 / 3)
+    if not supported_change(before, latex_symbols(second), source):
+        return first
+    third = read(scale * 5 / 6)
+    return second if without_spacing(second) == without_spacing(third) else first
+
+
 def recognize(source, work, cache):
     repo = "xberg-io/layout-models"
     file = "rtdetr/model.onnx"
@@ -122,8 +195,7 @@ def recognize(source, work, cache):
                         ink.x1 = w.x0 - 1
                         break
                 scale = min(3, 1900 / max(rect.width, rect.height))
-                formula, _ = engine(np.array(render(page, ink, scale)))
-                formula = restore_operators(formula.strip(), page.get_textbox(rect))
+                formula = recognize_formula(engine, page, ink, scale)
                 if not formula or "$$" in formula:
                     continue
                 index = len(records) + 1
