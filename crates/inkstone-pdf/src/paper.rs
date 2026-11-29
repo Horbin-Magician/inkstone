@@ -18,7 +18,13 @@ fn margin_candidate(line: &str) -> bool {
         && !plain.ends_with(['。', '!', '?', ':', '：'])
 }
 
-pub(super) fn clean_pages(markdown: &str) -> String {
+pub(super) fn clean_pages(markdown: &str, source_footers: &[String]) -> String {
+    let mut repeated = HashMap::new();
+    for footer in source_footers {
+        if !footer.is_empty() {
+            *repeated.entry(footer.as_str()).or_insert(0) += 1;
+        }
+    }
     let Some(first_marker) = MARKER.find(markdown) else {
         return markdown.to_owned();
     };
@@ -69,6 +75,9 @@ pub(super) fn clean_pages(markdown: &str) -> String {
             let repeated_header = |s: &str| headers.get(s).copied().unwrap_or(0) >= 3;
             if (index > 0 && at_top && repeated_header(line))
                 || (at_bottom && footers.get(line).copied().unwrap_or(0) >= 3)
+                || (at_bottom
+                    && source_footers.get(index).is_some_and(|s| s == line)
+                    && repeated.get(line).copied().unwrap_or(0) >= 3)
                 || ((at_top || at_bottom)
                     && line.trim_matches('*').parse::<usize>() == Ok(index + 1))
             {
@@ -120,10 +129,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn removes_a_repeated_printed_footer_only_at_its_page_boundary() {
+        let input =
+            "<!-- PAGE 1 -->\nWord\n\n123\n<!-- PAGE 2 -->\n123\n\nBody\n<!-- PAGE 3 -->\nText";
+        let footers = vec!["123".to_owned(); 3];
+        assert_eq!(clean_pages(input, &footers), "Word\n\n123\n\nBody\n\nText");
+    }
+
+    #[test]
     fn removes_alternating_running_heads_without_losing_joined_prose() {
         let input = "<!-- PAGE 1 -->\n\n# Study\n\n1\n\n<!-- PAGE 2 -->\n**37**\n\nPage 2 of 7 Li et al.\n\nMethods\n\n<!-- PAGE 3 -->\nShort title Page 3 of 7\n\n**37**\n\n| A | B |\n\n<!-- PAGE 4 -->\n**37**\n\nPage 4 of 7 Li et al.\n\n$$\nx=2\n$$\n\n<!-- PAGE 5 -->\nShort title Page 5 of 7\n\n**37**\n\n![](image_1.png)\n\n<!-- PAGE 6 -->\n**37**\n\nPage 6 of 7 Li et al. continued prose.\n\n<!-- PAGE 7 -->\n第 7 页，共 7 页\n\nReferences";
         assert_eq!(
-            clean_pages(input),
+            clean_pages(input, &[]),
             "# Study\n\nMethods\n\n| A | B |\n\n$$\nx=2\n$$\n\n![](image_1.png)\n\ncontinued prose.\n\nReferences"
         );
     }
@@ -132,7 +149,7 @@ mod tests {
     fn keeps_page_mentions_and_markdown_indentation() {
         let input = "<!-- PAGE 1 -->\r\nPage 2 of 3 contains results.\r\n\r\n    sample code\r\n";
         assert_eq!(
-            clean_pages(input),
+            clean_pages(input, &[]),
             "Page 2 of 3 contains results.\n\n    sample code"
         );
     }

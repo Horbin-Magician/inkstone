@@ -58,18 +58,33 @@ fn body_lines(page: &PdfPage) -> Option<Vec<SourceLine>> {
 }
 
 pub(super) fn restore(
-    markdown: String,
+    markdown: &str,
     source: &std::path::Path,
     check: impl Fn() -> anyhow::Result<()>,
 ) -> anyhow::Result<String> {
     let Ok(doc) = crate::open_pdf(source) else {
-        return Ok(markdown);
+        return Ok(crate::paper::clean_pages(markdown, &[]));
     };
+    let mut footers = Vec::new();
     let mut joins = HashSet::new();
     let mut urls = HashSet::new();
     let mut previous: Option<SourceLine> = None;
     for page in doc.pages().iter() {
         check()?;
+        let footer = page
+            .text()
+            .ok()
+            .map(|text| {
+                let bounds = PdfRect::new(
+                    PdfPoints::ZERO,
+                    PdfPoints::ZERO,
+                    PdfPoints::new(page.height().value * 0.06),
+                    page.width(),
+                );
+                text.inside_rect(bounds).trim().to_owned()
+            })
+            .unwrap_or_default();
+        footers.push(footer);
         for link in page.links().iter() {
             if let Some(action) = link.action()
                 && let Some(action) = action.as_uri_action()
@@ -98,7 +113,8 @@ pub(super) fn restore(
             previous = Some(line);
         }
     }
-    Ok(join_prose(&repair_dois(&markdown, &urls), &joins))
+    let cleaned = crate::paper::clean_pages(markdown, &footers);
+    Ok(join_prose(&repair_dois(&cleaned, &urls), &joins))
 }
 
 // Typeset links may wrap in the middle of the identifier, even across a blank line.
