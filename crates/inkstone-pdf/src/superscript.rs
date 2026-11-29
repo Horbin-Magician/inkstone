@@ -428,12 +428,7 @@ pub(super) fn restore(
         let byline = number == Some(1) && BYLINE.is_match(body);
         let stacked = STACKED.is_match(body);
         let notes = notes::MARKERS.is_match(body);
-        let powers = body.contains("10")
-            && (body.contains("<sup>")
-                || DETACHED.is_match(body)
-                || body.contains("10−")
-                || body.contains("10-")
-                || body.contains("10+"));
+        let powers = scientific::has_candidate(body);
         if (DETACHED.is_match(body) || byline || stacked || notes || powers)
             && let Some(number) = number
             && let Ok(page) = doc.pages().get(number - 1)

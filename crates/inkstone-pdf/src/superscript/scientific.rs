@@ -254,6 +254,10 @@ fn recover_line(line: &ScriptLine, following: &str, orphan: &str) -> Option<(usi
     })
 }
 
+pub(super) fn has_candidate(body: &str) -> bool {
+    body.contains("10") && (POWER.is_match(body) || ORPHAN.is_match(body))
+}
+
 pub(super) fn restore(body: &str, physical: &[Vec<Character>]) -> String {
     let lines: Vec<_> = physical
         .iter()
@@ -314,6 +318,17 @@ mod tests {
             }
         }
         line
+    }
+
+    #[test]
+    fn finds_an_unsigned_exponent_flattened_to_digits() {
+        let raw = "Population 107 cells.";
+        assert!(has_candidate(raw));
+        assert_eq!(
+            restore(raw, &[sample("Population 10", "7", " cells.")]),
+            "Population 10⁷ cells."
+        );
+        assert_eq!(restore(raw, &[sample(raw, "", "")]), raw);
     }
 
     #[test]
