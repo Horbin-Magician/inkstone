@@ -9,16 +9,33 @@ type Encoding = HashMap<u8, char>;
 // These are PostScript glyph names in the font's /Encoding /Differences,
 // not fixed character codes. The same byte can mean different things in two fonts.
 fn glyph(name: &[u8]) -> Option<char> {
-    Some(match name {
-        b"Gamma" | b"Gamma1" => 'Γ',
-        b"Delta" | b"Delta1" => 'Δ',
-        b"equal" | b"equal1" => '=',
-        b"prime" => '′',
-        b"minus" => '−',
-        b"parenleft" | b"parenleftbig" | b"parenleftbigg" => '(',
-        b"parenright" | b"parenrightbig" | b"parenrightbigg" => ')',
-        _ => return None,
-    })
+    let name = std::str::from_utf8(name).ok()?.split('.').next()?;
+    // Math fonts also use named optical-size variants outside the Adobe Glyph List.
+    let canonical = match name {
+        "Gamma1" => "Gamma",
+        "Delta1" => "Deltagreek",
+        "equal1" => "equal",
+        "parenleftbig" | "parenleftBig" | "parenleftbigg" | "parenleftBigg" => "parenleft",
+        "parenrightbig" | "parenrightBig" | "parenrightbigg" | "parenrightBigg" => "parenright",
+        _ => name,
+    };
+    if let Some(mapped) = pdf_encoding::glyphname_to_unicode(canonical) {
+        let mut chars = mapped.chars();
+        let ch = chars.next()?;
+        return chars.next().is_none().then_some(ch);
+    }
+    // Adobe production names can encode a single Unicode scalar directly.
+    let hex = name
+        .strip_prefix("uni")
+        .filter(|s| s.len() == 4)
+        .or_else(|| {
+            name.strip_prefix('u')
+                .filter(|s| (4..=6).contains(&s.len()))
+        })?;
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    char::from_u32(u32::from_str_radix(hex, 16).ok()?)
 }
 
 fn encoding(doc: &Document, font: &lopdf::Dictionary) -> Encoding {
@@ -90,7 +107,9 @@ impl Run {
         let mut chars = self.text.chars();
         let ch = chars.next()?;
         (chars.next().is_none()
-            && (ch.is_ascii_alphanumeric() || ('Α'..='ω').contains(&ch) || "=+−-()/′".contains(ch)))
+            && (ch.is_ascii_alphanumeric()
+                || ('Α'..='ω').contains(&ch)
+                || "=+−-()/′<>≤≥≠≈×÷±∝∞∂∇".contains(ch)))
         .then_some(ch)
     }
 }
@@ -106,6 +125,20 @@ fn latex(ch: char) -> String {
         'ρ' => r"\rho",
         'μ' => r"\mu",
         'ξ' => r"\xi",
+        'λ' => r"\lambda",
+        'π' => r"\pi",
+        'Ω' => r"\Omega",
+        '≤' => r"\leq",
+        '≥' => r"\geq",
+        '≠' => r"\neq",
+        '≈' => r"\approx",
+        '×' => r"\times",
+        '÷' => r"\div",
+        '±' => r"\pm",
+        '∝' => r"\propto",
+        '∞' => r"\infty",
+        '∂' => r"\partial",
+        '∇' => r"\nabla",
         '−' => "-",
         '′' => "'",
         _ => return ch.to_string(),
@@ -381,6 +414,22 @@ mod tests {
             x,
             y,
             size,
+        }
+    }
+
+    #[test]
+    fn reads_standard_and_unicode_glyph_names_without_guessing_unknown_codes() {
+        for (name, ch) in [
+            ("lambda", 'λ'),
+            ("lessequal", '≤'),
+            ("uni03C0.alt", 'π'),
+            ("u1D465", '𝑥'),
+            ("Gamma1", 'Γ'),
+        ] {
+            assert_eq!(glyph(name.as_bytes()), Some(ch));
+        }
+        for name in ["customGlyph", "uniD800", "uni00660069", "u+123"] {
+            assert_eq!(glyph(name.as_bytes()), None);
         }
     }
 
