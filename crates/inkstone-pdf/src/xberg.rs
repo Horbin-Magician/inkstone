@@ -180,6 +180,8 @@ pub(super) fn extract(
             "true",
             "--content-format",
             "markdown",
+            "--page-markers",
+            "true",
             "--output",
         ])
         .arg(&output)
@@ -207,10 +209,5 @@ pub(super) fn extract(
     }
     command.arg(path);
     run(command, dir.path(), check)?;
-    let markdown = fs::read_to_string(output)?;
-    ensure!(
-        !markdown.trim().is_empty(),
-        "未提取到正文，请检查 PDF 或启用中文扫描识别"
-    );
-    Ok(markdown)
+    Ok(fs::read_to_string(output)?)
 }

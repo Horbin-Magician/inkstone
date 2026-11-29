@@ -21,6 +21,7 @@ pub fn open_pdf(path: &Path) -> Result<PdfDocument<'static>, String> {
 mod document;
 pub use document::ParsedDocument;
 mod formula;
+mod paper;
 pub mod xberg;
 
 pub struct ParseOptions {
@@ -59,7 +60,11 @@ pub fn convert(
     let input = if records.is_empty() { source } else { &marked };
     stage(Stage::ExtractDocument)?;
     let body = xberg::extract(components, input, options, staged, &check)?;
-    let body = formula::insert(body, &records);
+    let body = formula::insert(paper::clean_pages(&body), &records);
+    anyhow::ensure!(
+        !body.trim().is_empty(),
+        "未提取到正文，请检查 PDF 或启用中文扫描识别"
+    );
     let body = match title {
         Some(title) => restore_paper_title(title, body),
         None => body,
