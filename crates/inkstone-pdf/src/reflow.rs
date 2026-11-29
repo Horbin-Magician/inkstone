@@ -65,6 +65,7 @@ pub(super) fn restore(
     let Ok(doc) = crate::open_pdf(source) else {
         return Ok(crate::paper::clean_pages(markdown, &[]));
     };
+    let markdown = crate::inline_math::restore(markdown, source, &doc, &check)?;
     let mut footers = Vec::new();
     let mut joins = HashSet::new();
     let mut urls = HashSet::new();
@@ -113,7 +114,7 @@ pub(super) fn restore(
             previous = Some(line);
         }
     }
-    let cleaned = crate::paper::clean_pages(markdown, &footers);
+    let cleaned = crate::paper::clean_pages(&markdown, &footers);
     Ok(join_prose(&repair_dois(&cleaned, &urls), &joins))
 }
 

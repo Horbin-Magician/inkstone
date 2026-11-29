@@ -19,6 +19,7 @@ pub fn open_pdf(path: &Path) -> Result<PdfDocument<'static>, String> {
 }
 
 mod document;
+mod inline_math;
 pub use document::ParsedDocument;
 mod formula;
 mod paper;
