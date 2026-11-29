@@ -29,6 +29,7 @@ const SETTINGS_SECTIONS: &[(&str, &[SettingsNavItem])] = &[
         &[
             (7, "备份与恢复", "history"),
             (8, "云同步", "cloud"),
+            (11, "PDF 解析", "file-text"),
             (10, "Agent", "sparkles"),
         ],
     ),
@@ -49,6 +50,15 @@ const SEARCH_SETTINGS: &[(usize, &str, &str, &str)] = &[
         "基础颜色",
         "主题 深色 浅色 跟随系统 配色 theme",
     ),
+    (
+        11,
+        "pdf-engine-row",
+        "PDF 解析引擎",
+        "Xberg 安装 转换 Markdown",
+    ),
+    (11, "pdf-layout-row", "论文版面", "双栏 阅读顺序"),
+    (11, "pdf-table-row", "表格结构", "行列 单元格"),
+    (11, "pdf-ocr-row", "中文扫描识别", "OCR PaddleOCR 扫描件"),
     (5, "interface-font-row", "界面字体", "font"),
     (5, "text-font-row", "正文字体", "font"),
     (5, "code-font-row", "等宽字体", "代码 font"),
@@ -609,6 +619,7 @@ impl Workspace {
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.ui.settings_target = None;
         self.ui.settings_tab = tab;
+        self.ui.parse_target = None;
         self.ui.settings_scroll.set_offset(Point::default());
         self.ui.hotkey_recording = None;
         self.ui.hotkey_recording_focus = None;
@@ -794,6 +805,9 @@ impl Workspace {
                     ),
                 )
                 .into_any_element();
+        }
+        if self.ui.settings_tab == 11 {
+            return self.pdf_parse_settings(cx);
         }
         if self.ui.settings_tab == 10 {
             return self.agent_settings_panel(cx);

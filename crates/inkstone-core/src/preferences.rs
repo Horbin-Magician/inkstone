@@ -114,6 +114,9 @@ impl Default for ViewState {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub pdf_layout: bool,
+    pub pdf_tables: bool,
+    pub pdf_ocr: bool,
     pub saved_searches: Vec<SavedSearch>,
     pub backup: crate::vault::backup::Preferences,
     pub webdav: crate::vault::sync::Settings,
@@ -184,6 +187,9 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            pdf_layout: true,
+            pdf_tables: true,
+            pdf_ocr: false,
             saved_searches: vec![],
             backup: Default::default(),
             webdav: Default::default(),

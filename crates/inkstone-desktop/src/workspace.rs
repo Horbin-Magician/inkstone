@@ -14,6 +14,7 @@ mod note_files;
 mod note_open;
 mod notifications;
 mod paper_tasks;
+mod pdf_parse;
 mod right_sidebar;
 mod save_coordinator;
 mod save_state;
@@ -25,6 +26,7 @@ mod settings_ui;
 mod tabs;
 #[cfg(test)]
 mod tests;
+mod xberg;
 
 use file_sync::make_tree;
 #[cfg(test)]

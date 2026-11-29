@@ -548,6 +548,15 @@ impl Workspace {
                 .is_none_or(|ext| !ext.eq_ignore_ascii_case("md"))
             {
                 if pdf_preview::is_pdf(&path) {
+                    let pdf = path.clone();
+                    let weak = menu_weak.clone();
+                    menu = menu.item(PopupMenuItem::new("解析为 Markdown…").on_click(
+                        move |_, window, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.open_pdf_parse(pdf.clone(), window, cx)
+                            });
+                        },
+                    ));
                     let path = path.clone();
                     let weak = menu_weak.clone();
                     menu = menu.item(PopupMenuItem::new("识别论文属性").on_click(

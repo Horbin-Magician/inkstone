@@ -18,8 +18,12 @@ pub(super) struct Progress {
     stages: async_channel::Sender<&'static str>,
 }
 impl Progress {
-    pub fn stage(&self, label: &'static str) -> anyhow::Result<()> {
+    pub fn check(&self) -> anyhow::Result<()> {
         anyhow::ensure!(!self.cancelled.load(Ordering::Acquire), "已取消");
+        Ok(())
+    }
+    pub fn stage(&self, label: &'static str) -> anyhow::Result<()> {
+        self.check()?;
         self.stages
             .try_send(label)
             .map_err(|_| anyhow::anyhow!("工作区已关闭"))
