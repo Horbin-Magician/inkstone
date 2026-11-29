@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/inkstone-core", "crates/inkstone-desktop", "crates/inkstone-agent"]
-default-members = ["crates/inkstone-core", "crates/inkstone-desktop", "crates/inkstone-agent"]
+members = ["crates/inkstone-core", "crates/inkstone-desktop", "crates/inkstone-agent", "crates/inkstone-pdf"]
+default-members = ["crates/inkstone-core", "crates/inkstone-desktop", "crates/inkstone-agent", "crates/inkstone-pdf"]
 exclude = ["vendor/gpui-base", "vendor/gpui-component", "vendor/markdown"]
 
 [workspace.package]
@@ -11,6 +11,8 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+inkstone-pdf = { path = "crates/inkstone-pdf" }
+pdfium-render = { version = "=0.9.6", default-features = false, features = ["pdfium_8125", "thread_safe"] }
 inkstone-agent = { path = "crates/inkstone-agent" }
 tokio = { version = "=1.53.1", features = ["rt", "time", "sync", "macros"] }
 futures-util = "=0.3.34"

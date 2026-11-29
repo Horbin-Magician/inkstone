@@ -3520,6 +3520,7 @@ dependencies = [
  "image",
  "inkstone-agent",
  "inkstone-core",
+ "inkstone-pdf",
  "lsp-types",
  "markdown",
  "notify",
@@ -3540,6 +3541,13 @@ dependencies = [
  "tempfile",
  "unicode-segmentation",
  "url",
+]
+
+[[package]]
+name = "inkstone-pdf"
+version = "0.6.0"
+dependencies = [
+ "pdfium-render",
 ]
 
 [[package]]

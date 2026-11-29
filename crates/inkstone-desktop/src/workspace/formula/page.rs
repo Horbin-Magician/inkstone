@@ -138,7 +138,7 @@ pub(crate) fn recognize(
 ) -> Result<Vec<Formula>> {
     let models = super::super::app_dir().join("components/formulas/models");
     let mut layout = model::session(&assets::layout(&models, &check)?)?;
-    let mut doc = super::super::pdf_preview::open_pdf(source).map_err(anyhow::Error::msg)?;
+    let mut doc = inkstone_pdf::open_pdf(source).map_err(anyhow::Error::msg)?;
     let font = doc.fonts_mut().helvetica();
     let mut reader = None;
     let mut records = Vec::new();
