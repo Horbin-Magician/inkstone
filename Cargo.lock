@@ -3540,7 +3540,7 @@ dependencies = [
 
 [[package]]
 name = "inkstone-agent"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -3557,7 +3557,7 @@ dependencies = [
 
 [[package]]
 name = "inkstone-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3587,7 +3587,7 @@ dependencies = [
 
 [[package]]
 name = "inkstone-desktop"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3625,7 +3625,7 @@ dependencies = [
 
 [[package]]
 name = "inkstone-pdf"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "image",
