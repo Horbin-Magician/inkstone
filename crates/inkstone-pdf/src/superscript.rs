@@ -1,6 +1,7 @@
 //! Recover detached exponents only when the PDF text layer confirms the entire physical line.
 mod notes;
 mod positioned;
+mod scientific;
 use pdfium_render::prelude::*;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -405,6 +406,7 @@ pub(super) fn restore(
         && !BYLINE.is_match(markdown)
         && !STACKED.is_match(markdown)
         && !notes::MARKERS.is_match(markdown)
+        && !markdown.contains("10")
     {
         return Ok(markdown.into());
     }
@@ -426,7 +428,13 @@ pub(super) fn restore(
         let byline = number == Some(1) && BYLINE.is_match(body);
         let stacked = STACKED.is_match(body);
         let notes = notes::MARKERS.is_match(body);
-        if (DETACHED.is_match(body) || byline || stacked || notes)
+        let powers = body.contains("10")
+            && (body.contains("<sup>")
+                || DETACHED.is_match(body)
+                || body.contains("10−")
+                || body.contains("10-")
+                || body.contains("10+"));
+        if (DETACHED.is_match(body) || byline || stacked || notes || powers)
             && let Some(number) = number
             && let Ok(page) = doc.pages().get(number - 1)
             && let Ok(text) = page.text()
@@ -437,14 +445,24 @@ pub(super) fn restore(
                 Default::default()
             };
             let lines = candidate_lines(&text, &fonts);
-            let repaired = repair_page(body, &lines);
+            let physical = if notes || powers {
+                positioned::lines(&text)
+            } else {
+                Vec::new()
+            };
+            let body = if powers {
+                scientific::restore(body, &physical)
+            } else {
+                body.into()
+            };
+            let repaired = repair_page(&body, &lines);
             let repaired = if byline {
                 restore_byline(&repaired, &lines)
             } else {
                 repaired
             };
             let repaired = if notes {
-                notes::restore(&repaired, &positioned::lines(&text))
+                notes::restore(&repaired, &physical)
             } else {
                 repaired
             };
