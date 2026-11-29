@@ -15,6 +15,7 @@ fn glyph(name: &[u8]) -> Option<char> {
         "Gamma1" => "Gamma",
         "Delta1" => "Deltagreek",
         "equal1" => "equal",
+        "prime" => "minute",
         "parenleftbig" | "parenleftBig" | "parenleftbigg" | "parenleftBigg" => "parenleft",
         "parenrightbig" | "parenrightBig" | "parenrightbigg" | "parenrightBigg" => "parenright",
         _ => name,
@@ -421,6 +422,7 @@ mod tests {
     fn reads_standard_and_unicode_glyph_names_without_guessing_unknown_codes() {
         for (name, ch) in [
             ("lambda", 'λ'),
+            ("prime", '′'),
             ("lessequal", '≤'),
             ("uni03C0.alt", 'π'),
             ("u1D465", '𝑥'),
