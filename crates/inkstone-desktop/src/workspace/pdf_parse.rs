@@ -3,7 +3,7 @@ use gpui_component::{
     Disableable,
     button::{Button, ButtonVariants},
 };
-use inkstone_pdf::{ParseOptions, Stage, xberg};
+use inkstone_pdf::{ParseOptions, ParsedDocument, Stage, xberg};
 use std::path::Path;
 
 impl Workspace {
@@ -105,7 +105,7 @@ impl Workspace {
                 let full = vault.file_path(&path)?;
                 let stamp = std::fs::metadata(&full)?.modified()?;
                 let staged = tempfile::tempdir()?;
-                let body = inkstone_pdf::convert(
+                let document = inkstone_pdf::convert(
                     &full,
                     &app_dir().join("components"),
                     staged.path(),
@@ -121,7 +121,9 @@ impl Workspace {
                     || progress.check(),
                 )?;
                 let (body, figures) =
-                    link_figures(&vault, &folder, staged.path(), body, || progress.check())?;
+                    link_figures(&vault, &folder, staged.path(), document, || {
+                        progress.check()
+                    })?;
                 Ok((folder, body, figures, stamp))
             },
             move |this, result, _| {
@@ -299,56 +301,39 @@ fn link_figures(
     vault: &Vault,
     folder: &Path,
     staged: &Path,
-    body: String,
+    document: ParsedDocument,
     check: impl Fn() -> anyhow::Result<()>,
 ) -> anyhow::Result<(String, Option<tempfile::TempDir>)> {
-    use std::sync::LazyLock;
-    static FIGURE: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"(?m)^(!\[\]|\[原式 · 第 [0-9]+ 页\])\(((?:image|formula)_[0-9]+\.(?:png|jpe?g|webp|gif|bmp|tiff?))\)\r?$")
-            .unwrap()
-    });
-    let mut figures: Option<tempfile::TempDir> = None;
-    let mut result = String::new();
+    if document.figures().len() == 0 {
+        return Ok((document.into_markdown(), None));
+    }
+    check()?;
+    let parent = if folder.as_os_str().is_empty() {
+        vault.root.clone()
+    } else {
+        vault.folder_path(folder)?
+    };
+    std::fs::create_dir_all(&parent)?;
+    let figures = tempfile::Builder::new()
+        .prefix("PDF-figures-")
+        .tempdir_in(parent)?;
+    let directory = figures.path();
+    let relative = directory.file_name().unwrap().to_string_lossy();
+    let body = document.markdown();
+    let mut result = String::with_capacity(body.len());
     let mut offset = 0;
-    for image in FIGURE.captures_iter(&body) {
+    for (target, name) in document.figures() {
         check()?;
-        let name = &image[2];
-        let source = staged.join(name);
-        if !source.is_file() {
-            continue;
-        }
-        if figures.is_none() {
-            let parent = if folder.as_os_str().is_empty() {
-                vault.root.clone()
-            } else {
-                vault.folder_path(folder)?
-            };
-            std::fs::create_dir_all(&parent)?;
-            figures = Some(
-                tempfile::Builder::new()
-                    .prefix("PDF-figures-")
-                    .tempdir_in(parent)?,
-            );
-        }
-        let directory = figures.as_ref().unwrap().path();
         let dest = directory.join(name);
         if !dest.exists() {
-            std::fs::copy(source, &dest)?;
+            std::fs::copy(staged.join(name), &dest)?;
         }
-        let marker = image.get(0).unwrap();
-        result.push_str(&body[offset..marker.start()]);
-        result.push_str(&format!(
-            "{}(./{}/{name})",
-            &image[1],
-            directory.file_name().unwrap().to_string_lossy()
-        ));
-        offset = marker.end();
-    }
-    if figures.is_none() {
-        return Ok((body, None));
+        result.push_str(&body[offset..target.start]);
+        result.push_str(&format!("./{relative}/{name}"));
+        offset = target.end;
     }
     result.push_str(&body[offset..]);
-    Ok((result, figures))
+    Ok((result, Some(figures)))
 }
 
 fn save_note(
@@ -441,11 +426,12 @@ mod tests {
             &vault,
             Path::new("notes"),
             staged.path(),
-            "caption
-
-![](image_0.png)
-"
-            .into(),
+            ParsedDocument::from_markdown(
+                "caption\n\n![](image_0.png)\n".into(),
+                staged.path(),
+                || Ok(()),
+            )
+            .unwrap(),
             || Ok(()),
         )
         .unwrap();
@@ -474,7 +460,7 @@ mod tests {
         std::fs::create_dir_all(&root)?;
         let vault = Vault::open(&root, temp.path().join("recovery"))?;
         let work = tempfile::tempdir()?;
-        let body = inkstone_pdf::convert(
+        let document = inkstone_pdf::convert(
             &source,
             &app_dir().join("components"),
             work.path(),
@@ -493,7 +479,7 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().starts_with("formula_"))
             .count();
         assert!(equations > 0);
-        let (body, assets) = link_figures(&vault, Path::new(""), work.path(), body, || Ok(()))?;
+        let (body, assets) = link_figures(&vault, Path::new(""), work.path(), document, || Ok(()))?;
         for (offset, _) in body.match_indices("[原式 · ") {
             let end = body[..offset].trim_end().strip_suffix("$$").unwrap();
             let (_, latex) = end.rsplit_once("\n$$\n").unwrap();

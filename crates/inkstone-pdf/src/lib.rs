@@ -18,6 +18,8 @@ pub fn open_pdf(path: &Path) -> Result<PdfDocument<'static>, String> {
     })
 }
 
+mod document;
+pub use document::ParsedDocument;
 mod formula;
 pub mod xberg;
 
@@ -44,7 +46,7 @@ pub fn convert(
     title: Option<&str>,
     stage: impl Fn(Stage) -> anyhow::Result<()>,
     check: impl Fn() -> anyhow::Result<()>,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<ParsedDocument> {
     stage(Stage::PrepareEngine)?;
     xberg::install(components, &check)?;
     let records = if options.formulas {
@@ -56,12 +58,13 @@ pub fn convert(
     let marked = staged.join("marked.pdf");
     let input = if records.is_empty() { source } else { &marked };
     stage(Stage::ExtractDocument)?;
-    let body = xberg::extract(components, input, options, staged, check)?;
+    let body = xberg::extract(components, input, options, staged, &check)?;
     let body = formula::insert(body, &records);
-    Ok(match title {
+    let body = match title {
         Some(title) => restore_paper_title(title, body),
         None => body,
-    })
+    };
+    ParsedDocument::from_markdown(body, staged, check)
 }
 
 // Join a line-wrapped title only when the local paper record confirms every word.
