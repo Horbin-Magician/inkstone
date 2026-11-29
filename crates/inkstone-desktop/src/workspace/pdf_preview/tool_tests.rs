@@ -45,7 +45,9 @@ fn markdown_button_reads_attachment_and_returns_to_pdf(cx: &mut TestAppContext) 
         cx.add_window(|window, cx| Reader::with_worker(&pdf, requests, results, window, cx));
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(900.), px(700.)));
-    std::fs::write(&attachment, "# 解析正文").unwrap();
+    let formula = "$$\nx=2\n$$";
+    let source = format!("{formula}\n\n![原式 · 第 2 页](data:image/png;base64,AAAA)\n\n行内 $x$");
+    std::fs::write(&attachment, &source).unwrap();
     handle
         .update(&mut visual, |reader, _, cx| {
             reader.zoom = 1.5;
@@ -57,10 +59,16 @@ fn markdown_button_reads_attachment_and_returns_to_pdf(cx: &mut TestAppContext) 
     handle
         .update(&mut visual, |reader, _, _| {
             assert!(
-                matches!(&reader.markdown, MarkdownMode::Reading(text) if text == "# 解析正文")
+                matches!(&reader.markdown, MarkdownMode::Reading(text) if text.contains(formula) && !text.contains("base64"))
             );
         })
         .unwrap();
+    for _ in 0..10 {
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    assert!(visual.debug_bounds("native-math-image-0").is_some());
+    assert_eq!(std::fs::read_to_string(attachment).unwrap(), source);
     click(&mut visual, "pdf-reading-mode");
     handle
         .update(&mut visual, |reader, _, _| {

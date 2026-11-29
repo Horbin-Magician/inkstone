@@ -1,6 +1,7 @@
 //! On-demand PDF page rendering, text search and annotations.
 mod annotations;
 mod bibliography;
+mod markdown;
 pub(super) use bibliography::Paper;
 mod area;
 mod page_text;
@@ -818,9 +819,9 @@ impl Reader {
 impl Reader {
     fn load_markdown(&mut self, cx: &mut Context<Self>) {
         let path = self.attachment.clone();
-        let read = cx
-            .background_executor()
-            .spawn(async move { std::fs::read_to_string(path) });
+        let read = cx.background_executor().spawn(async move {
+            std::fs::read_to_string(path).map(|source| markdown::reading_text(&source))
+        });
         self.markdown = MarkdownMode::Loading {
             _task: cx.spawn(async move |this, cx| {
                 let result = read.await;
@@ -879,7 +880,17 @@ impl Render for Reader {
         if !matches!(self.markdown, MarkdownMode::Original) {
             let body = match &self.markdown {
                 MarkdownMode::Reading(text) => {
+                    let light = !Theme::global(cx).is_dark();
                     gpui_base::TextView::markdown("pdf-markdown", text.clone())
+                        .text_size(px(16.))
+                        .markdown_extensions(crate::native_graphics::extensions(
+                            16.,
+                            window.scale_factor(),
+                            light,
+                            true,
+                            None,
+                            cx,
+                        ))
                         .scrollable(true)
                         .into_any_element()
                 }
