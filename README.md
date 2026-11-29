@@ -34,13 +34,14 @@ cargo run --locked --bin inkstone -- demo-vault
 
 ## 开发与验证
 
-Cargo workspace 包含三个 crate。
+Cargo workspace 的成员分工如下。
 
 | Crate | 职责 |
 | --- | --- |
 | [inkstone-core](crates/inkstone-core) | Markdown 解析与编辑规则、文件存储、索引、搜索、备份和导出 |
 | [inkstone-agent](crates/inkstone-agent) | 模型协议、授权范围内的笔记检索、会话和修改提案，依赖 core |
-| [inkstone-desktop](crates/inkstone-desktop) | GPUI 编辑器、工作区、原生窗口和菜单，集成 core 与 agent，生成可执行文件 `inkstone` |
+| [inkstone-pdf](crates/inkstone-pdf) | 打开 PDF、识别公式并将论文转换为带图片引用的 Markdown |
+| [inkstone-desktop](crates/inkstone-desktop) | GPUI 编辑器、工作区、原生窗口和菜单，集成 core、agent 和 pdf，生成可执行文件 `inkstone` |
 
 在仓库根目录构建和检查整个工作区：
 
