@@ -13,6 +13,7 @@ pub mod locations;
 pub mod markdown;
 pub mod markdown_edit;
 mod note_embeds;
+pub mod paper_references;
 pub mod performance;
 pub mod preferences;
 pub mod preview;

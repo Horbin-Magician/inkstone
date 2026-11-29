@@ -11,6 +11,20 @@ pub fn parsed_markdown(file: &std::path::Path) -> std::path::PathBuf {
     adjacent(file, ".parsed.md")
 }
 
+/// Recover the source PDF of a parsed Markdown sidecar, preserving its directory.
+pub fn parsed_pdf_source(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let name = path.file_name()?;
+    let bytes = name.as_encoded_bytes();
+    let source = bytes
+        .strip_prefix(b".inkstone-")?
+        .strip_suffix(b".parsed.md")?;
+    if source.len() <= 4 || !source[source.len() - 4..].eq_ignore_ascii_case(b".pdf") {
+        return None;
+    }
+    // SAFETY: source is a subslice of this OsStr split only beside ASCII markers.
+    Some(path.with_file_name(unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(source) }))
+}
+
 fn adjacent(file: &std::path::Path, suffix: &str) -> std::path::PathBuf {
     let mut name = std::ffi::OsString::from(".inkstone-");
     name.push(file.file_name().unwrap_or_default());

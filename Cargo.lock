@@ -3628,6 +3628,7 @@ version = "0.6.0"
 dependencies = [
  "anyhow",
  "image",
+ "inkstone-core",
  "lopdf",
  "ort",
  "pdf_encoding",

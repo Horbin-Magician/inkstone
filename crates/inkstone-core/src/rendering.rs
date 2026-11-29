@@ -438,11 +438,12 @@ pub(crate) struct Prepared {
     suffix_actions: Vec<(Range<usize>, Action)>,
 }
 impl Prepared {
-    fn new(snapshot: Arc<crate::syntax::Snapshot>) -> Self {
+    fn new(path: &Path, snapshot: Arc<crate::syntax::Snapshot>) -> Self {
         let parsed = Arc::new(index::parse_snapshot(&snapshot));
-        Self::with_parsed(snapshot, parsed)
+        Self::with_parsed(path, snapshot, parsed)
     }
     pub(crate) fn with_parsed(
+        path: &Path,
         snapshot: Arc<crate::syntax::Snapshot>,
         parsed: Arc<index::ParsedNote>,
     ) -> Self {
@@ -461,6 +462,20 @@ impl Prepared {
                 )
             })
             .collect();
+        if crate::properties::parsed_pdf_source(path).is_some() {
+            static SCAN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+                regex::Regex::new(r"(?m)^!\[原式 · 第 [0-9]+ 页\]\(data:image/[^;\n]+;base64,[A-Za-z0-9+/=]+\)\r?$").unwrap()
+            });
+            actions.extend(
+                SCAN.find_iter(source)
+                    .map(|scan| (scan.range(), Action::Remove)),
+            );
+            actions.extend(
+                crate::paper_references::reference_edits(source)
+                    .into_iter()
+                    .map(|(span, replacement)| (span, Action::Literal(replacement.into()))),
+            );
+        }
         if let Some(ast) = snapshot.ast.as_deref() {
             actions.extend(reference_actions(ast));
         }
@@ -719,9 +734,10 @@ impl Builder<'_> {
         {
             return cached.clone();
         }
-        let prepared = Arc::new(Prepared::new(Arc::new(crate::syntax::Snapshot::new(
-            source,
-        ))));
+        let prepared = Arc::new(Prepared::new(
+            path,
+            Arc::new(crate::syntax::Snapshot::new(source)),
+        ));
         self.snapshots.insert(path.to_path_buf(), prepared.clone());
         prepared
     }
@@ -1047,7 +1063,7 @@ pub fn reading_snapshot(
     range: Range<usize>,
 ) -> ReadingDocument {
     let _span = crate::performance::span(crate::performance::Stage::ReadingProjection);
-    reading_prepared(index, path, Arc::new(Prepared::new(snapshot)), range)
+    reading_prepared(index, path, Arc::new(Prepared::new(path, snapshot)), range)
 }
 
 pub(crate) fn reading_prepared(

@@ -24,9 +24,8 @@ pub use document::ParsedDocument;
 mod font_encoding;
 mod formula;
 mod paper;
-mod references;
 mod reflow;
-pub use references::format_references;
+pub use inkstone_core::paper_references::format_references;
 mod superscript;
 pub mod xberg;
 

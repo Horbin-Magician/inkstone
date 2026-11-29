@@ -542,6 +542,7 @@ pub fn fragments_cancellable(
                     prepared
                         .get_or_insert_with(|| {
                             Arc::new(crate::rendering::Prepared::with_parsed(
+                                path,
                                 snapshot.clone(),
                                 parsed.clone(),
                             ))

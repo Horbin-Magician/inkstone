@@ -14,8 +14,23 @@ static AUTHORS_YEAR: LazyLock<Regex> = LazyLock::new(|| {
 /// Also applied at read time for attachments written by older versions.
 pub fn format_references(markdown: &str) -> String {
     let mut output = String::with_capacity(markdown.len());
+    let mut offset = 0;
+    for (span, replacement) in reference_edits(markdown) {
+        output.push_str(&markdown[offset..span.start]);
+        output.push_str(replacement);
+        offset = span.end;
+    }
+    output.push_str(&markdown[offset..]);
+    output
+}
+
+pub(crate) fn reference_edits(markdown: &str) -> Vec<(std::ops::Range<usize>, &'static str)> {
+    let mut edits = Vec::new();
+    let mut offset = 0;
     let mut in_references = false;
     for line in markdown.split_inclusive('\n') {
+        let base = offset;
+        offset += line.len();
         let title = line.trim().trim_start_matches('#').trim().trim_matches('*');
         if ["references", "bibliography", "参考文献"]
             .iter()
@@ -26,12 +41,13 @@ pub fn format_references(markdown: &str) -> String {
             in_references = false;
         }
         if !in_references {
-            output.push_str(line);
             continue;
         }
-        let line = line.replace("https://doi. org/", "https://doi.org/");
-        let mut start = 0;
-        let mut entries = AUTHORS_YEAR.find_iter(&line);
+        for (start, _) in line.match_indices("https://doi. org/") {
+            let space = base + start + "https://doi.".len();
+            edits.push((space..space + 1, ""));
+        }
+        let mut entries = AUTHORS_YEAR.find_iter(line);
         if let Some(first) = entries.next() {
             let mut previous_end = first.end();
             for entry in entries {
@@ -43,26 +59,30 @@ pub fn format_references(markdown: &str) -> String {
                 // a multiword family name, even if only its final word matched above.
                 let mut boundary = entry.start();
                 if let Some(url) = before.rfind("https://") {
-                    let tail = &before[url..];
+                    let host = if before[url..].starts_with("https://doi. org/") {
+                        "https://doi. org/".len()
+                    } else {
+                        0
+                    };
+                    let tail = &before[url + host..];
                     if let Some(space) = tail.find(' ') {
                         let prefix = &tail[space..];
                         if prefix
                             .chars()
                             .all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '’'))
                         {
-                            boundary = previous_end + url + space + 1;
+                            boundary = previous_end + url + host + space + 1;
                         }
                     }
                 }
-                output.push_str(line[start..boundary].trim_end());
-                output.push_str("\n\n");
-                start = boundary;
+                let space = line[..boundary].trim_end().len();
+                edits.push((base + space..base + boundary, "\n\n"));
                 previous_end = entry.end();
             }
         }
-        output.push_str(&line[start..]);
     }
-    output
+    edits.sort_by_key(|(span, _)| span.start);
+    edits
 }
 
 #[cfg(test)]
