@@ -1,4 +1,6 @@
 //! Recover detached exponents only when the PDF text layer confirms the entire physical line.
+mod notes;
+mod positioned;
 use pdfium_render::prelude::*;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -399,7 +401,11 @@ pub(super) fn restore(
     encodings: &crate::font_encoding::FontEncodings,
     check: impl Fn() -> anyhow::Result<()>,
 ) -> anyhow::Result<String> {
-    if !DETACHED.is_match(markdown) && !BYLINE.is_match(markdown) && !STACKED.is_match(markdown) {
+    if !DETACHED.is_match(markdown)
+        && !BYLINE.is_match(markdown)
+        && !STACKED.is_match(markdown)
+        && !notes::MARKERS.is_match(markdown)
+    {
         return Ok(markdown.into());
     }
     let Ok(doc) = crate::open_pdf(source) else {
@@ -419,7 +425,8 @@ pub(super) fn restore(
         let number = marker[1].parse::<i32>().ok().filter(|&n| n > 0);
         let byline = number == Some(1) && BYLINE.is_match(body);
         let stacked = STACKED.is_match(body);
-        if (DETACHED.is_match(body) || byline || stacked)
+        let notes = notes::MARKERS.is_match(body);
+        if (DETACHED.is_match(body) || byline || stacked || notes)
             && let Some(number) = number
             && let Ok(page) = doc.pages().get(number - 1)
             && let Ok(text) = page.text()
@@ -433,6 +440,11 @@ pub(super) fn restore(
             let repaired = repair_page(body, &lines);
             let repaired = if byline {
                 restore_byline(&repaired, &lines)
+            } else {
+                repaired
+            };
+            let repaired = if notes {
+                notes::restore(&repaired, &positioned::lines(&text))
             } else {
                 repaired
             };
