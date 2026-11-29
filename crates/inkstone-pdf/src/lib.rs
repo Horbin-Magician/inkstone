@@ -22,6 +22,7 @@ mod document;
 pub use document::ParsedDocument;
 mod formula;
 mod paper;
+mod reflow;
 mod superscript;
 pub mod xberg;
 
@@ -63,6 +64,7 @@ pub fn convert(
     let body = xberg::extract(components, input, options, staged, &check)?;
     let body = superscript::restore(&body, source, &check)?;
     let body = formula::insert(paper::clean_pages(&body), &records);
+    let body = reflow::restore(body, source, &check)?;
     anyhow::ensure!(
         !body.trim().is_empty(),
         "未提取到正文，请检查 PDF 或启用中文扫描识别"
