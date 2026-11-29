@@ -4,7 +4,7 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 static DETACHED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^([−+\-]?[0-9]{1,2}(?: [−+\-]?[0-9]{1,2}){0,3})\r?\n\r?\n").unwrap()
+    Regex::new(r"(?m)^(?P<block>(?:[−+\-]?[0-9]{1,2}|′)(?: (?:[−+\-]?[0-9]{1,2}|′)){0,3})\r?\n\r?\n| (?P<inline>−[1-9]) ").unwrap()
 });
 
 const NORMAL: &str = "0123456789−-+";
@@ -60,7 +60,7 @@ fn candidate_lines(page: &PdfPageText) -> Vec<Line> {
         let Ok((x, y)) = glyph.origin() else { continue };
         let size = glyph.scaled_font_size().value;
         let raised = baseline.is_some_and(|(base_y, base_size): (f32, f32)| {
-            NORMAL.contains(ch)
+            (NORMAL.contains(ch) || ch == '′' || ch.is_ascii_control())
                 && size < base_size * 0.92
                 && (base_size * 0.14..base_size * 0.85).contains(&(y.value - base_y))
         });
@@ -154,29 +154,77 @@ fn recover(line: &Line, text: &str, detached: &str) -> Option<(usize, String)> {
     .then(|| (text.len() - rest.len(), rendered.trim_end().to_owned()))
 }
 
+// A symbolic font may expose a control code for a raised prime. Accept the
+// transcription only if Xberg supplies every prime and all baseline text agrees.
+fn recover_primes(line: &Line, text: &str, detached: &str) -> Option<(usize, String)> {
+    let mut rest = text;
+    let mut rendered = String::new();
+    let mut primes = 0;
+    for glyph in &line.glyphs {
+        if glyph.raised {
+            if glyph.ch != '′' && !glyph.ch.is_ascii_control() {
+                return None;
+            }
+            rendered.push('′');
+            primes += 1;
+        } else if glyph.ch == ' ' {
+            rendered.push(' ');
+        } else {
+            if glyph.ch.is_control() {
+                return None;
+            }
+            rest = rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '$'));
+            rest = rest.strip_prefix(glyph.ch)?;
+            rendered.push(glyph.ch);
+        }
+    }
+    let consumed = &text[..text.len() - rest.len()];
+    if ['$', '*']
+        .iter()
+        .any(|&marker| consumed.matches(marker).count() % 2 != 0)
+    {
+        return None;
+    }
+    (primes == detached.chars().filter(|c| *c == '′').count() && primes > 0)
+        .then(|| (text.len() - rest.len(), rendered.trim_end().to_owned()))
+}
+
 fn repair_page(text: &str, lines: &[Line]) -> String {
     let mut output = String::new();
     let mut end = 0;
     for block in DETACHED.captures_iter(text) {
         let m = block.get(0).unwrap();
         let before_block = &text[..m.start()];
+        let inline = block.name("inline").is_some();
         if m.start() < end
-            || !(before_block.is_empty()
-                || before_block.ends_with("\n\n")
-                || before_block.ends_with("\r\n\r\n"))
+            || !inline
+                && !(before_block.is_empty()
+                    || before_block.ends_with("\n\n")
+                    || before_block.ends_with("\r\n\r\n"))
         {
             continue;
         }
         let following = &text[m.end()..];
+        let detached = block
+            .name("block")
+            .or_else(|| block.name("inline"))
+            .unwrap()
+            .as_str();
+        let repair = if detached.split_whitespace().all(|s| s == "′") {
+            recover_primes
+        } else {
+            recover
+        };
         let mut matches = lines
             .iter()
-            .filter_map(|line| recover(line, following, &block[1]).map(|result| (line, result)));
+            .filter_map(|line| repair(line, following, detached).map(|result| (line, result)));
         let Some((line, (n, rendered))) = matches.next() else {
             continue;
         };
         if matches.next().is_some() {
             continue;
         }
+        let checkpoint = output.len();
         output.push_str(&text[end..m.start()]);
         let before = output.trim_end();
         let tail: String = before
@@ -185,7 +233,16 @@ fn repair_page(text: &str, lines: &[Line]) -> String {
             .filter(|c| !c.is_whitespace())
             .take(24)
             .collect();
-        if line.previous_tail_reversed.len() >= 8
+        if inline {
+            // A genuine signed value in prose has no displaced source-line break.
+            if line.previous_tail_reversed.chars().count() < 8
+                || !tail.starts_with(&line.previous_tail_reversed)
+            {
+                output.truncate(checkpoint);
+                continue;
+            }
+            output.push(' ');
+        } else if line.previous_tail_reversed.len() >= 8
             && tail.starts_with(&line.previous_tail_reversed)
             && !before.ends_with(['.', '!', '?', '。', ':'])
         {
@@ -281,6 +338,31 @@ mod tests {
             repair_page(raw, &lines),
             "wind speed is set to 0 m s⁻¹. The domain extends 1.6 km³ along x.\n\n0 K m⁻¹ and 0.08 K m⁻¹ above."
         );
+    }
+
+    #[test]
+    fn places_primes_and_inline_exponents_only_with_matching_source_text() {
+        let mut line = source_line("source of radius r′ (r′ < r) is given by:", "");
+        for glyph in &mut line.glyphs {
+            if glyph.ch == '′' {
+                glyph.raised = true;
+                glyph.ch = '\u{5}';
+            }
+        }
+        assert_eq!(
+            repair_page("′ ′\n\nsource of radius $r (r < r$) is given by:", &[line]),
+            "source of radius r′ (r′ < r) is given by:"
+        );
+        let line = source_line("(w) is 1 m s⁻¹.", "velocity scale");
+        assert_eq!(
+            repair_page(
+                "velocity scale −1 (w) is 1 m s .",
+                std::slice::from_ref(&line)
+            ),
+            "velocity scale (w) is 1 m s⁻¹."
+        );
+        let other = "value −1 (w) is 1 m s .";
+        assert_eq!(repair_page(other, &[line]), other);
     }
 
     #[test]
