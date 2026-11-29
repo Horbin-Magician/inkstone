@@ -329,14 +329,13 @@ fn stage_markdown(
         check()?;
         let prefix = &body[offset..target.start];
         // Keep the original equation caption as alt text for its embedded scan.
-        if let Some(start) = prefix
-            .rfind("[原式 · ")
-            .filter(|_| name.starts_with("formula_"))
-        {
-            write!(file, "{}!{}", &prefix[..start], &prefix[start..])?;
-        } else {
-            file.write_all(prefix.as_bytes())?;
+        let line_start = prefix.rfind('\n').map_or(0, |newline| newline + 1);
+        let (before, label) = prefix.split_at(line_start);
+        file.write_all(before.as_bytes())?;
+        if name.starts_with("formula_") && label.starts_with("[原式 · ") {
+            file.write_all(b"!")?;
         }
+        file.write_all(label.as_bytes())?;
         let ext = name.rsplit_once('.').unwrap().1;
         let mime = match ext {
             "jpg" => "jpeg",
@@ -376,8 +375,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pdf = dir.path().join("paper.pdf");
         std::fs::write(dir.path().join("image_0.png"), b"figure").unwrap();
+        std::fs::write(dir.path().join("formula_1.png"), b"x").unwrap();
         let document = ParsedDocument::from_markdown(
-            "caption\n![](image_0.png)".into(),
+            "caption\n![](image_0.png)\n正文 [原式 · 保留]\r\n![](formula_1.png)\n[原式 · 第 2 页](formula_1.png)".into(),
             dir.path(),
             || Ok(()),
         )
@@ -385,7 +385,7 @@ mod tests {
         let file = stage_markdown(&pdf, dir.path(), document, || Ok(())).unwrap();
         assert_eq!(
             std::fs::read_to_string(file.path()).unwrap(),
-            "caption\n![](data:image/png;base64,ZmlndXJl)"
+            "caption\n![](data:image/png;base64,ZmlndXJl)\n正文 [原式 · 保留]\r\n![](data:image/png;base64,eA==)\n![原式 · 第 2 页](data:image/png;base64,eA==)"
         );
         assert!(!dir.path().join("paper.md").exists());
     }
