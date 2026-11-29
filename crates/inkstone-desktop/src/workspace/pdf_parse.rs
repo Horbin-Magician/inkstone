@@ -38,8 +38,10 @@ impl Workspace {
                 }
                 match result {
                     Ok(Ok(Some(paths))) => {
-                        let path = paths
-                            .first()
+                        // Vault roots are canonical, including the verbatim prefix on Windows.
+                        let selected = paths.first().and_then(|path| path.canonicalize().ok());
+                        let path = selected
+                            .as_ref()
                             .and_then(|p| p.strip_prefix(&vault.root).ok())
                             .filter(|p| pdf_preview::is_pdf(p) && vault.file_path(p).is_ok());
                         if let Some(path) = path {
@@ -316,6 +318,37 @@ mod tests {
             std::fs::read_to_string(root.join("论文.md")).unwrap(),
             "existing"
         );
+    }
+
+    #[gpui::test]
+    fn pdf_picker_resolves_library_paths_and_rejects_external_files(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir_all(root.join("papers")).unwrap();
+        std::fs::write(root.join("paper.pdf"), b"sample").unwrap();
+        std::fs::write(dir.path().join("external.pdf"), b"external").unwrap();
+        let handle = cx.add_window(Workspace::new);
+        handle
+            .update(cx, |w, win, cx| w.load_vault(root.clone(), win, cx))
+            .unwrap();
+        cx.run_until_parked();
+        for (selected, expected) in [
+            (dir.path().join("external.pdf"), None),
+            (
+                root.join("papers/../paper.pdf"),
+                Some(PathBuf::from("paper.pdf")),
+            ),
+        ] {
+            handle
+                .update(cx, |w, win, cx| w.choose_parse_pdf(win, cx))
+                .unwrap();
+            cx.simulate_path_prompt_response(|_| Some(vec![selected]));
+            cx.run_until_parked();
+            handle
+                .update(cx, |w, _, _| assert_eq!(w.ui.parse_target, expected))
+                .unwrap();
+        }
     }
 
     #[gpui::test]
