@@ -37,43 +37,84 @@ fn fixture(dir: &Path) -> PathBuf {
 fn markdown_button_reads_attachment_and_returns_to_pdf(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let dir = tempfile::tempdir().unwrap();
-    let pdf = fixture(dir.path());
-    let attachment = inkstone_core::properties::parsed_markdown(&pdf);
-    let (requests, _rx) = std::sync::mpsc::channel();
-    let (_tx, results) = async_channel::bounded(1);
-    let handle =
-        cx.add_window(|window, cx| Reader::with_worker(&pdf, requests, results, window, cx));
+    let root = dir.path().join("vault");
+    std::fs::create_dir(&root).unwrap();
+    let pdf = fixture(&root);
+    let attachment = inkstone_core::properties::parsed_markdown(Path::new("paper.pdf"));
+    let source = "$$\nx=2\n$$\n\n![原式 · 第 2 页](data:image/png;base64,AAAA)\n\n- [ ] 阅读";
+    std::fs::write(root.join(&attachment), source).unwrap();
+    let handle = cx.add_window(Workspace::new);
+    let reader = handle
+        .update(cx, |w, window, cx| {
+            w.vault = Some(Vault::open(&root, dir.path().join("recovery")).unwrap());
+            w.ui.prefs.show_view_header = true;
+            w.open_preview_tab(pdf.strip_prefix(&root).unwrap().into(), window, cx);
+            let Some(TabPreview::Pdf(reader)) = w.tabs[w.active.unwrap()].preview.clone() else {
+                panic!()
+            };
+            reader.update(cx, |r, _| r.zoom = 1.5);
+            reader
+        })
+        .unwrap();
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
-    visual.simulate_resize(size(px(900.), px(700.)));
-    let formula = "$$\nx=2\n$$";
-    let source = format!("{formula}\n\n![原式 · 第 2 页](data:image/png;base64,AAAA)\n\n行内 $x$");
-    std::fs::write(&attachment, &source).unwrap();
-    handle
-        .update(&mut visual, |reader, _, cx| {
-            reader.zoom = 1.5;
-            reader.attachment_updated(cx);
-        })
-        .unwrap();
+    visual.simulate_resize(size(px(1200.), px(800.)));
     click(&mut visual, "pdf-reading-mode");
-    visual.run_until_parked();
-    handle
-        .update(&mut visual, |reader, _, _| {
-            assert!(
-                matches!(&reader.markdown, MarkdownMode::Reading(text) if text.contains(formula) && !text.contains("base64"))
-            );
-        })
-        .unwrap();
-    for _ in 0..10 {
+    for _ in 0..12 {
         visual.run_until_parked();
         visual.update(|window, cx| window.draw(cx).clear(cx));
     }
     assert!(visual.debug_bounds("native-math-image-0").is_some());
-    assert_eq!(std::fs::read_to_string(attachment).unwrap(), source);
+    let edited = format!("{source}\n\n我的批注");
+    handle
+        .update(&mut visual, |w, window, cx| {
+            let tab = &w.tabs[w.active.unwrap()];
+            assert_eq!(tab.path, attachment);
+            let pane = w.current_pane().unwrap();
+            assert!(pane.read(cx).reading);
+            assert_eq!(pane.read(cx).editor.read(cx).value().as_ref(), source);
+            w.execute_command(6, window, cx);
+            assert!(!pane.read(cx).reading);
+            pane.read(cx)
+                .editor
+                .clone()
+                .update(cx, |input, cx| input.set_value(edited.clone(), window, cx));
+            w.save_all(window, cx);
+        })
+        .unwrap();
+    visual.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(root.join(&attachment)).unwrap(),
+        edited
+    );
+    click(&mut visual, "back-to-pdf");
+    handle
+        .update(&mut visual, |w, _, cx| {
+            let Some(TabPreview::Pdf(active)) = &w.tabs[w.active.unwrap()].preview else {
+                panic!()
+            };
+            assert_eq!(active.entity_id(), reader.entity_id());
+            assert_eq!(active.read(cx).zoom, 1.5);
+        })
+        .unwrap();
     click(&mut visual, "pdf-reading-mode");
     handle
-        .update(&mut visual, |reader, _, _| {
-            assert!(matches!(reader.markdown, MarkdownMode::Original));
-            assert_eq!(reader.zoom, 1.5);
+        .update(&mut visual, |w, window, cx| {
+            assert_eq!(w.tabs.iter().filter(|t| t.path == attachment).count(), 1);
+            assert!(w.current_pane().unwrap().read(cx).reading);
+            w.split_active(true, window, cx);
+            assert_eq!(
+                w.views
+                    .split
+                    .as_ref()
+                    .unwrap()
+                    .pane
+                    .read(cx)
+                    .editor
+                    .read(cx)
+                    .value()
+                    .as_ref(),
+                edited
+            );
         })
         .unwrap();
 }

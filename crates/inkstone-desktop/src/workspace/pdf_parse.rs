@@ -126,7 +126,7 @@ impl Workspace {
                     stage_markdown(&full, staged.path(), document, || progress.check())?;
                 Ok((attachment, stamp))
             },
-            move |this, result, cx| {
+            move |this, result, _| {
                 let (attachment, stamp) = result?;
                 let vault = this
                     .vault
@@ -136,16 +136,14 @@ impl Workspace {
                     std::fs::metadata(vault.file_path(&target)?)?.modified()? == stamp,
                     "PDF 已更改，请重新解析"
                 );
-                attachment.persist(inkstone_core::properties::parsed_markdown(
-                    &vault.file_path(&target)?,
-                ))?;
-                for tab in &this.tabs {
-                    if tab.path == target
-                        && let Some(TabPreview::Pdf(reader)) = &tab.preview
-                    {
-                        reader.update(cx, |reader, cx| reader.attachment_updated(cx));
-                    }
-                }
+                let attachment_path = inkstone_core::properties::parsed_markdown(&target);
+                anyhow::ensure!(
+                    !this.tabs.iter().any(|tab| tab.path == attachment_path
+                        && (tab.save.persistence.is_dirty() || tab.save.persistence.is_saving())),
+                    "Markdown 附件有待保存的编辑，请保存后重新解析"
+                );
+                attachment.persist(vault.path(&attachment_path)?)?;
+                this.refresh_requested = true;
                 this.notifications
                     .publish(format!("已生成 Markdown 附件 · {}", target.display()));
                 Ok(())

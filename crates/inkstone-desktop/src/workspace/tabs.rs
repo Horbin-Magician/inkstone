@@ -50,7 +50,9 @@ impl Workspace {
                 pane.navigation.visit(path.clone());
             }
             pane.live = self.ui.prefs.default_live_preview;
-            pane.reading = (self.ui.prefs.default_reading || self.showing_folder_list())
+            pane.reading = (self.ui.prefs.default_reading
+                || self.showing_folder_list()
+                || inkstone_core::properties::parsed_pdf_source(&path).is_some())
                 && !new
                 && !path.as_os_str().is_empty();
             pane
@@ -189,9 +191,26 @@ impl Workspace {
             cx.subscribe_in(
                 &reader,
                 window,
-                move |this, _, _: &pdf_preview::RequestParse, window, cx| {
+                move |this, _, _: &pdf_preview::RequestMarkdown, window, cx| {
                     if let Some(tab) = this.tabs.iter().find(|tab| tab.id == id) {
-                        this.open_pdf_parse(tab.path.clone(), window, cx);
+                        let pdf = tab.path.clone();
+                        let attachment = inkstone_core::properties::parsed_markdown(&pdf);
+                        if let Some(index) = this.existing_note_target(&attachment) {
+                            this.tabs[index].pane.update(cx, |pane, cx| {
+                                pane.reading = true;
+                                cx.notify();
+                            });
+                            this.focus_primary(index, window, cx);
+                        } else if this
+                            .vault
+                            .as_ref()
+                            .and_then(|v| v.path(&attachment).ok())
+                            .is_some_and(|p| p.is_file())
+                        {
+                            this.open_note(attachment, window, cx);
+                        } else {
+                            this.open_pdf_parse(pdf, window, cx);
+                        }
                     }
                 },
             )

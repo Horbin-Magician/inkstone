@@ -1720,6 +1720,13 @@ impl Workspace {
                             .child({
                                 let title = if t.path.as_os_str().is_empty() {
                                     "新标签页".to_string()
+                                } else if let Some(pdf) =
+                                    inkstone_core::properties::parsed_pdf_source(&t.path)
+                                {
+                                    format!(
+                                        "{} · Markdown",
+                                        pdf.file_stem().unwrap_or_default().to_string_lossy()
+                                    )
                                 } else if t.preview.is_some() {
                                     t.path
                                         .file_name()
@@ -1973,9 +1980,19 @@ impl Workspace {
             .and_then(|i| self.tabs.get(i))
             .filter(|t| !t.path.as_os_str().is_empty());
         let pane = if active.is_some() { pane } else { None };
+        let pdf_source = active.and_then(|t| inkstone_core::properties::parsed_pdf_source(&t.path));
+        let mut back_to_pdf = pdf_source.clone().map(|pdf| {
+            tool("back-to-pdf", "file-pdf", "返回 PDF 原文")
+                .debug_selector(|| "back-to-pdf".into())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_preview_tab(pdf.clone(), window, cx)
+                }))
+        });
         let breadcrumb_parts: Vec<String> = active
             .map(|t| {
-                t.path
+                pdf_source
+                    .as_deref()
+                    .unwrap_or(&t.path)
                     .with_extension("")
                     .iter()
                     .map(|part| part.to_string_lossy().to_string())
@@ -2171,10 +2188,14 @@ impl Workspace {
                                         menu
                                     },
                                 ),
-                            ),
+                            )
+                            .children(back_to_pdf.take()),
                     )
                 },
             )
+            .when_some(back_to_pdf, |group, button| {
+                group.child(div().flex().justify_end().child(button))
+            })
             .when(active.is_some(), |s| {
                 s.child(div().flex_1().min_h_0().children(pane))
             })

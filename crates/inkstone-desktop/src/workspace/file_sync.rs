@@ -414,6 +414,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if inkstone_core::properties::parsed_pdf_source(&path).is_some() {
+            return;
+        }
         self.known_writes.insert(path, text);
         self.refresh_requested = true;
         self.refresh(window, cx);

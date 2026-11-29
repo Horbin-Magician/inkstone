@@ -341,7 +341,7 @@ struct Plugin {
     font: f32,
     dpi: f32,
     service: Service,
-    pane: Option<WeakEntity<crate::editor::EditorPane>>,
+    pane: WeakEntity<crate::editor::EditorPane>,
 }
 impl MarkdownPlugin for Plugin {
     fn name(&self) -> &str {
@@ -441,27 +441,23 @@ impl MarkdownPlugin for Plugin {
                 .child(div().text_size(px(MIN_UI_FONT_SIZE)).child(error.clone()));
         }
         if let Some(Ok(prepared)) = cached.as_deref() {
-            view = view.child(
-                if prepared.kind == Kind::Mermaid
-                    && let Some(pane) = &self.pane
-                {
-                    diagram_image(prepared, pane.clone(), offset)
-                        .w_full()
-                        .max_w(px(prepared.width))
-                        .aspect_ratio(prepared.width / prepared.height)
-                        .into_any_element()
-                } else {
-                    img(prepared.image.clone())
-                        .id(("native-math-image", offset))
-                        .debug_selector(move || format!("native-math-image-{offset}"))
-                        .w(px(prepared.width))
-                        .h(px(prepared.height))
-                        .when(formula.kind == Kind::BlockMath, |image| {
-                            image.flex_shrink_0().mx_auto()
-                        })
-                        .into_any_element()
-                },
-            );
+            view = view.child(if prepared.kind == Kind::Mermaid {
+                diagram_image(prepared, self.pane.clone(), offset)
+                    .w_full()
+                    .max_w(px(prepared.width))
+                    .aspect_ratio(prepared.width / prepared.height)
+                    .into_any_element()
+            } else {
+                img(prepared.image.clone())
+                    .id(("native-math-image", offset))
+                    .debug_selector(move || format!("native-math-image-{offset}"))
+                    .w(px(prepared.width))
+                    .h(px(prepared.height))
+                    .when(formula.kind == Kind::BlockMath, |image| {
+                        image.flex_shrink_0().mx_auto()
+                    })
+                    .into_any_element()
+            });
         } else if formula.kind == Kind::Mermaid {
             view = view.child(
                 div()
@@ -556,25 +552,11 @@ impl Plugin {
         let light = self.light;
         let font = self.font;
         let dpi = self.dpi;
-        if let Some(pane) = pane {
-            window.defer(cx, move |_, cx| {
-                let _ = pane.update(cx, |pane, cx| {
-                    pane.enqueue_graphic(kind, value, light, font, dpi, cx);
-                });
+        window.defer(cx, move |_, cx| {
+            let _ = pane.update(cx, |pane, cx| {
+                pane.enqueue_graphic(kind, value, light, font, dpi, cx);
             });
-        } else if let Some(permit) = self.service.begin(kind, &value, light, font, dpi) {
-            let service = self.service.clone();
-            let handle = window.window_handle();
-            let raster = cx.background_executor().spawn(async move {
-                service.prepare(kind, &value, light, font, dpi);
-                drop(permit);
-            });
-            cx.spawn(async move |cx| {
-                raster.await;
-                let _ = handle.update(cx, |_, window, _| window.refresh());
-            })
-            .detach();
-        }
+        });
     }
 }
 
@@ -583,10 +565,9 @@ pub(crate) fn extensions(
     dpi: f32,
     light: bool,
     strict_breaks: bool,
-    pane: impl Into<Option<WeakEntity<crate::editor::EditorPane>>>,
+    pane: WeakEntity<crate::editor::EditorPane>,
     cx: &mut App,
 ) -> MarkdownExtensions {
-    let pane = pane.into();
     let service = Service::get(cx);
     let revision = u64::from(font.to_bits())
         ^ (u64::from(dpi.to_bits()) << 32)

@@ -1,7 +1,6 @@
 //! On-demand PDF page rendering, text search and annotations.
 mod annotations;
 mod bibliography;
-mod markdown;
 pub(super) use bibliography::Paper;
 mod area;
 mod page_text;
@@ -258,16 +257,7 @@ enum MarkTool {
     Area,
 }
 
-enum MarkdownMode {
-    Original,
-    Loading { _task: Task<()> },
-    Reading(SharedString),
-    Error(String),
-}
-
 pub(super) struct Reader {
-    attachment: PathBuf,
-    markdown: MarkdownMode,
     pub(super) focus: FocusHandle,
     jump: Entity<InputState>,
     query: Entity<InputState>,
@@ -320,8 +310,8 @@ pub(super) struct Reader {
     error: Option<String>,
 }
 
-pub(super) struct RequestParse;
-impl EventEmitter<RequestParse> for Reader {}
+pub(super) struct RequestMarkdown;
+impl EventEmitter<RequestMarkdown> for Reader {}
 
 pub(super) struct OutlineLoaded;
 impl EventEmitter<OutlineLoaded> for Reader {}
@@ -463,8 +453,6 @@ impl Reader {
         let position = store.position();
         let _ = requests.send(Command::Layout);
         Self {
-            attachment: inkstone_core::properties::parsed_markdown(path),
-            markdown: MarkdownMode::Original,
             layout: None,
             pages: Default::default(),
             in_flight: Default::default(),
@@ -816,108 +804,8 @@ impl Reader {
             })
     }
 }
-impl Reader {
-    fn load_markdown(&mut self, cx: &mut Context<Self>) {
-        let path = self.attachment.clone();
-        let read = cx.background_executor().spawn(async move {
-            std::fs::read_to_string(path).map(|source| markdown::reading_text(&source))
-        });
-        self.markdown = MarkdownMode::Loading {
-            _task: cx.spawn(async move |this, cx| {
-                let result = read.await;
-                let _ = this.update(cx, |reader, cx| {
-                    reader.markdown = match result {
-                        Ok(text) => MarkdownMode::Reading(text.into()),
-                        Err(error) => {
-                            MarkdownMode::Error(format!("无法读取 Markdown 附件：{error}"))
-                        }
-                    };
-                    cx.notify();
-                });
-            }),
-        };
-        cx.notify();
-    }
-
-    pub(super) fn attachment_updated(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.markdown, MarkdownMode::Original) {
-            cx.notify();
-        } else {
-            self.load_markdown(cx);
-        }
-    }
-
-    fn mode_button(&self, cx: &mut Context<Self>) -> Button {
-        let original = matches!(self.markdown, MarkdownMode::Original);
-        let available = self.attachment.is_file();
-        markup_ui::action(
-            "pdf-reading-mode",
-            if original { "Markdown" } else { "PDF 原文" },
-        )
-        .tooltip(if !original {
-            "返回 PDF 原文"
-        } else if available {
-            "进入 Markdown 阅读模式"
-        } else {
-            "解析 PDF 以阅读 Markdown"
-        })
-        .on_click(cx.listener(move |reader, _, window, cx| {
-            if !original {
-                reader.markdown = MarkdownMode::Original;
-                reader.seek = true;
-            } else if available {
-                reader.load_markdown(cx);
-            } else {
-                cx.emit(RequestParse);
-            }
-            window.focus(&reader.focus, cx);
-            cx.notify();
-        }))
-    }
-}
 impl Render for Reader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !matches!(self.markdown, MarkdownMode::Original) {
-            let body = match &self.markdown {
-                MarkdownMode::Reading(text) => {
-                    let light = !Theme::global(cx).is_dark();
-                    gpui_base::TextView::markdown("pdf-markdown", text.clone())
-                        .text_size(px(16.))
-                        .markdown_extensions(crate::native_graphics::extensions(
-                            16.,
-                            window.scale_factor(),
-                            light,
-                            true,
-                            None,
-                            cx,
-                        ))
-                        .scrollable(true)
-                        .into_any_element()
-                }
-                MarkdownMode::Error(message) => div().child(message.clone()).into_any_element(),
-                MarkdownMode::Loading { .. } => {
-                    div().child("正在读取 Markdown…").into_any_element()
-                }
-                MarkdownMode::Original => unreachable!(),
-            };
-            let palette = crate::theme::palette(!Theme::global(cx).is_dark());
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .track_focus(&self.focus)
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .px_2()
-                        .py_1()
-                        .border_b_1()
-                        .border_color(palette.border)
-                        .child(self.mode_button(cx)),
-                )
-                .child(div().flex_1().min_h_0().p_4().child(body));
-        }
         let logical = self.width * self.zoom;
         self.update_pages(logical, window, cx);
         let view = cx.entity().downgrade();
@@ -1059,7 +947,11 @@ impl Render for Reader {
                     cx.notify();
                 })),
         );
-        bar = bar.child(self.mode_button(cx));
+        bar = bar.child(
+            markup_ui::action("pdf-reading-mode", "Markdown")
+                .tooltip("阅读 Markdown 附件")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(RequestMarkdown))),
+        );
         let mut content = div().mx_auto().relative().w(px(logical)).h(px(self
             .layout
             .as_ref()
