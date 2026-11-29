@@ -1,0 +1,313 @@
+//! Recover detached exponents only when the PDF text layer confirms the entire physical line.
+use pdfium_render::prelude::*;
+use regex::Regex;
+use std::sync::LazyLock;
+
+static DETACHED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^([−+\-]?[0-9]{1,2}(?: [−+\-]?[0-9]{1,2}){0,3})\r?\n\r?\n").unwrap()
+});
+
+const NORMAL: &str = "0123456789−-+";
+const RAISED: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁻⁺";
+
+struct Glyph {
+    ch: char,
+    raised: bool,
+}
+
+impl Glyph {
+    fn displayed(&self) -> char {
+        if self.raised
+            && let Some(i) = NORMAL.chars().position(|c| c == self.ch)
+        {
+            return RAISED.chars().nth(i).unwrap();
+        }
+        self.ch
+    }
+}
+
+struct Line {
+    glyphs: Vec<Glyph>,
+    previous_tail_reversed: String,
+}
+
+fn candidate_lines(page: &PdfPageText) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let mut glyphs = Vec::new();
+    let mut previous_tail_reversed = String::new();
+    let mut baseline = None;
+    let mut right = None;
+    for glyph in page.chars().iter() {
+        let Some(ch) = glyph.unicode_char() else {
+            continue;
+        };
+        if matches!(ch, '\r' | '\n') {
+            if !glyphs.is_empty() {
+                finish_line(&mut lines, &mut glyphs, &mut previous_tail_reversed);
+            }
+            baseline = None;
+            right = None;
+            continue;
+        }
+        if ch.is_whitespace() {
+            glyphs.push(Glyph {
+                ch: ' ',
+                raised: false,
+            });
+            right = None;
+            continue;
+        }
+        let Ok((x, y)) = glyph.origin() else { continue };
+        let size = glyph.scaled_font_size().value;
+        let raised = baseline.is_some_and(|(base_y, base_size): (f32, f32)| {
+            NORMAL.contains(ch)
+                && size < base_size * 0.92
+                && (base_size * 0.14..base_size * 0.85).contains(&(y.value - base_y))
+        });
+        if !raised {
+            if right.is_some_and(|edge| x.value - edge > size * 0.18) {
+                glyphs.push(Glyph {
+                    ch: ' ',
+                    raised: false,
+                });
+            }
+            baseline = Some((y.value, size));
+        }
+        right = glyph.loose_bounds().ok().map(|bounds| bounds.right().value);
+        glyphs.push(Glyph { ch, raised });
+    }
+    finish_line(&mut lines, &mut glyphs, &mut previous_tail_reversed);
+    lines
+}
+
+fn finish_line(lines: &mut Vec<Line>, glyphs: &mut Vec<Glyph>, previous: &mut String) {
+    let tail: String = glyphs
+        .iter()
+        .map(Glyph::displayed)
+        .filter(|ch| !ch.is_whitespace())
+        .rev()
+        .take(24)
+        .collect();
+    if glyphs.iter().any(|g| g.raised) {
+        lines.push(Line {
+            glyphs: std::mem::take(glyphs),
+            previous_tail_reversed: std::mem::take(previous),
+        });
+    } else {
+        glyphs.clear();
+    }
+    *previous = tail;
+}
+
+// Consume ordinary text verbatim modulo typesetting whitespace. Only explicit
+// superscript markup may supply part of an exponent already present in Markdown.
+fn recover(line: &Line, text: &str, detached: &str) -> Option<(usize, String)> {
+    let mut rest = text;
+    let mut rendered = String::new();
+    let mut missing = String::new();
+    let mut existing = "";
+    let mut saw_exponent = false;
+    for glyph in &line.glyphs {
+        let ch = glyph.ch;
+        if ch == ' ' {
+            if !rendered.ends_with(' ') {
+                rendered.push(' ');
+            }
+            continue;
+        }
+        rest = rest.trim_start();
+        // Keep the original emphasis/subscript markup in the prefix, including
+        // whitespace around delimiters, before rebuilding the affected unit.
+        if !saw_exponent && !rest.starts_with(ch) && rest.starts_with(['*', '~']) {
+            rest = rest.trim_start_matches(['*', '~']);
+            rendered = text[..text.len() - rest.len()].to_owned();
+            rest = rest.trim_start();
+        }
+        if glyph.raised {
+            saw_exponent = true;
+            if let Some(tag) = rest.strip_prefix("<sup>") {
+                let (value, tail) = tag.split_once("</sup>")?;
+                if !existing.is_empty() || !value.chars().all(|c| NORMAL.contains(c)) {
+                    return None;
+                }
+                existing = value;
+                rest = tail;
+            }
+            if let Some(tail) = existing.strip_prefix(ch) {
+                existing = tail;
+            } else {
+                missing.push(ch);
+            }
+            rendered.push(glyph.displayed());
+        } else {
+            if !existing.is_empty() {
+                return None;
+            }
+            rest = rest.strip_prefix(ch)?;
+            rendered.push(ch);
+        }
+    }
+    (existing.is_empty()
+        && missing
+            .chars()
+            .eq(detached.chars().filter(|c| !c.is_whitespace())))
+    .then(|| (text.len() - rest.len(), rendered.trim_end().to_owned()))
+}
+
+fn repair_page(text: &str, lines: &[Line]) -> String {
+    let mut output = String::new();
+    let mut end = 0;
+    for block in DETACHED.captures_iter(text) {
+        let m = block.get(0).unwrap();
+        let before_block = &text[..m.start()];
+        if m.start() < end
+            || !(before_block.is_empty()
+                || before_block.ends_with("\n\n")
+                || before_block.ends_with("\r\n\r\n"))
+        {
+            continue;
+        }
+        let following = &text[m.end()..];
+        let mut matches = lines
+            .iter()
+            .filter_map(|line| recover(line, following, &block[1]).map(|result| (line, result)));
+        let Some((line, (n, rendered))) = matches.next() else {
+            continue;
+        };
+        if matches.next().is_some() {
+            continue;
+        }
+        output.push_str(&text[end..m.start()]);
+        let before = output.trim_end();
+        let tail: String = before
+            .chars()
+            .rev()
+            .filter(|c| !c.is_whitespace())
+            .take(24)
+            .collect();
+        if line.previous_tail_reversed.len() >= 8
+            && tail.starts_with(&line.previous_tail_reversed)
+            && !before.ends_with(['.', '!', '?', '。', ':'])
+        {
+            output.truncate(before.len());
+            output.push(' ');
+        }
+        output.push_str(&rendered);
+        end = m.end() + n;
+    }
+    output.push_str(&text[end..]);
+    output
+}
+
+pub(super) fn restore(
+    markdown: &str,
+    source: &std::path::Path,
+    check: impl Fn() -> anyhow::Result<()>,
+) -> anyhow::Result<String> {
+    if !DETACHED.is_match(markdown) {
+        return Ok(markdown.into());
+    }
+    let Ok(doc) = crate::open_pdf(source) else {
+        return Ok(markdown.into());
+    };
+    let mut output = String::new();
+    let mut markers = crate::paper::MARKER.captures_iter(markdown).peekable();
+    let mut offset = 0;
+    while let Some(marker) = markers.next() {
+        check()?;
+        let boundary = marker.get(0).unwrap().end();
+        output.push_str(&markdown[offset..boundary]);
+        offset = markers
+            .peek()
+            .map_or(markdown.len(), |next| next.get(0).unwrap().start());
+        let body = &markdown[boundary..offset];
+        let number = marker[1].parse::<i32>().ok().filter(|&n| n > 0);
+        if DETACHED.is_match(body)
+            && let Some(number) = number
+            && let Ok(page) = doc.pages().get(number - 1)
+            && let Ok(text) = page.text()
+        {
+            output.push_str(&repair_page(body, &candidate_lines(&text)));
+        } else {
+            output.push_str(body);
+        }
+    }
+    output.push_str(&markdown[offset..]);
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source_line(printed: &str, previous: &str) -> Line {
+        let glyphs = printed
+            .chars()
+            .map(|c| {
+                if let Some((_, ch)) = RAISED
+                    .chars()
+                    .zip(NORMAL.chars())
+                    .find(|&(raised, _)| c == raised)
+                {
+                    Glyph { ch, raised: true }
+                } else {
+                    Glyph {
+                        ch: c,
+                        raised: false,
+                    }
+                }
+            })
+            .collect();
+        Line {
+            glyphs,
+            previous_tail_reversed: previous
+                .chars()
+                .rev()
+                .filter(|c| !c.is_whitespace())
+                .take(24)
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn restores_each_detached_digit_to_its_original_unit() {
+        let lines = [
+            source_line("0 m s⁻¹. The domain", "wind speed is set to"),
+            source_line("extends 1.6 km³ along x.", "0 m s⁻¹. The domain"),
+            source_line("0 K m⁻¹ and 0.08 K m⁻¹ above.", ""),
+        ];
+        let raw = "wind speed is set to\n\n−1\n\n0ms . The domain\n\n3\n\nextends 1.6 km along x.\n\n1 1\n\n0 K m<sup>−</sup> and 0.08 K m<sup>−</sup>\n\nabove.";
+        assert_eq!(
+            repair_page(raw, &lines),
+            "wind speed is set to 0 m s⁻¹. The domain extends 1.6 km³ along x.\n\n0 K m⁻¹ and 0.08 K m⁻¹ above."
+        );
+    }
+
+    #[test]
+    fn retains_inline_formatting_before_a_detached_exponent() {
+        let line = source_line("flux (Hs) of 0.1 K m s⁻¹ is applied.", "");
+        let raw = "−1\n\nflux ( *H*~*s*~)of0.1Kms is applied.";
+        assert_eq!(
+            repair_page(raw, &[line]),
+            "flux ( *H*~*s*~) of 0.1 K m s⁻¹ is applied."
+        );
+    }
+
+    #[test]
+    fn preserves_unconfirmed_or_ambiguous_numbers() {
+        let line = source_line("Area 5 m².", "");
+        for raw in [
+            "2\n\nArea 9 m.",
+            "3\n\nArea 5 m.",
+            "## Part\n2\n\nArea 5 m.",
+            "2\n\n| Area 5 m. |",
+        ] {
+            assert_eq!(repair_page(raw, std::slice::from_ref(&line)), raw);
+        }
+        let raw = "2\r\n\r\nArea 5 m.";
+        assert_eq!(
+            repair_page(raw, &[line, source_line("Area 5 m².", "")]),
+            raw
+        );
+    }
+}

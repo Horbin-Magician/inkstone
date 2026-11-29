@@ -2,8 +2,8 @@
 use regex::Regex;
 use std::{collections::HashMap, sync::LazyLock};
 
-static MARKER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^<!-- PAGE [0-9]+ -->\r?$").unwrap());
+pub(super) static MARKER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^<!-- PAGE ([0-9]+) -->\r?$").unwrap());
 static FOLIO: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\bpage [0-9]+ of [0-9]+\b|第\s*[0-9]+\s*页(?:\s*[，,/]?\s*共\s*[0-9]+\s*页)?")
         .unwrap()

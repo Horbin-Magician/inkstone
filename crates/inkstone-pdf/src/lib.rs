@@ -22,6 +22,7 @@ mod document;
 pub use document::ParsedDocument;
 mod formula;
 mod paper;
+mod superscript;
 pub mod xberg;
 
 pub struct ParseOptions {
@@ -60,6 +61,7 @@ pub fn convert(
     let input = if records.is_empty() { source } else { &marked };
     stage(Stage::ExtractDocument)?;
     let body = xberg::extract(components, input, options, staged, &check)?;
+    let body = superscript::restore(&body, source, &check)?;
     let body = formula::insert(paper::clean_pages(&body), &records);
     anyhow::ensure!(
         !body.trim().is_empty(),
