@@ -105,6 +105,7 @@ impl Workspace {
                 let body = xberg::extract(&full, layout, tables, ocr, staged.path(), || {
                     progress.check()
                 })?;
+                let body = restore_paper_title(&full, body);
                 let (body, figures) =
                     link_figures(&vault, &folder, staged.path(), body, || progress.check())?;
                 Ok((folder, body, figures, stamp))
@@ -262,6 +263,42 @@ impl Workspace {
     }
 }
 
+// Join a line-wrapped title only when the local paper record confirms every word.
+fn restore_paper_title(source: &Path, mut markdown: String) -> String {
+    let props = attachment_properties::AttachmentProperties::open(source);
+    let Ok(Some(fields)) = props.source else {
+        return markdown;
+    };
+    let title = inkstone_core::properties::parse(&fields)
+        .into_iter()
+        .find(|field| field.name == "title")
+        .and_then(|field| serde_json::from_str::<String>(&field.value).ok());
+    let Some(title) = title else {
+        return markdown;
+    };
+    let mut offset = 0;
+    let mut start = None;
+    let mut joined = String::new();
+    for line in markdown.split_inclusive('\n') {
+        let text = line.trim_end();
+        if let Some(part) = text.strip_prefix("# ") {
+            let first = *start.get_or_insert(offset);
+            if !joined.is_empty() {
+                joined.push(' ');
+            }
+            joined.push_str(part);
+            if joined.split_whitespace().eq(title.split_whitespace()) {
+                markdown.replace_range(first..offset + text.len(), &format!("# {joined}"));
+                break;
+            }
+        } else if start.is_some() && !text.is_empty() {
+            break;
+        }
+        offset += line.len();
+    }
+    markdown
+}
+
 /// Commit this uniquely owned directory only after the note has been created.
 fn link_figures(
     vault: &Vault,
@@ -382,6 +419,23 @@ mod tests {
             std::fs::read_to_string(root.join("论文.md")).unwrap(),
             "existing"
         );
+    }
+
+    #[test]
+    fn paper_title_is_joined_only_when_the_metadata_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("paper.pdf");
+        std::fs::write(
+            inkstone_core::properties::sidecar(&pdf),
+            "---\ntitle: A long title\n---\n",
+        )
+        .unwrap();
+        assert_eq!(
+            restore_paper_title(&pdf, "# A long\n\n# title\n\nBody".into()),
+            "# A long title\n\nBody"
+        );
+        let other = "# First chapter\n\n# Second chapter";
+        assert_eq!(restore_paper_title(&pdf, other.into()), other);
     }
 
     #[test]
