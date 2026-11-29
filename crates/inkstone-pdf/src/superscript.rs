@@ -38,7 +38,7 @@ struct Line {
     previous_tail_reversed: String,
 }
 
-fn candidate_lines(page: &PdfPageText) -> Vec<Line> {
+fn candidate_lines(page: &PdfPageText, fonts: &crate::font_encoding::PageFonts) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut glyphs = Vec::new();
     let mut previous_tail_reversed = String::new();
@@ -64,10 +64,20 @@ fn candidate_lines(page: &PdfPageText) -> Vec<Line> {
             right = None;
             continue;
         }
+        let ch = if ch.is_ascii_control() {
+            fonts
+                .get(&glyph.font_name())
+                .and_then(Option::as_ref)
+                .and_then(|codes| codes.get(&(ch as u8)))
+                .copied()
+                .unwrap_or(ch)
+        } else {
+            ch
+        };
         let Ok((x, y)) = glyph.origin() else { continue };
         let size = glyph.scaled_font_size().value;
         let raised = baseline.is_some_and(|(base_y, base_size): (f32, f32)| {
-            (NORMAL.contains(ch) || ch == '′' || ch.is_ascii_control())
+            (NORMAL.contains(ch) || ch == '′')
                 && size < base_size * 0.92
                 && (base_size * 0.14..base_size * 0.85).contains(&(y.value - base_y))
         });
@@ -169,7 +179,7 @@ fn recover_primes(line: &Line, text: &str, detached: &str) -> Option<(usize, Str
     let mut primes = 0;
     for glyph in &line.glyphs {
         if glyph.raised {
-            if glyph.ch != '′' && !glyph.ch.is_ascii_control() {
+            if glyph.ch != '′' {
                 return None;
             }
             rendered.push('′');
@@ -386,6 +396,7 @@ fn restore_stacked(body: &str, page: &PdfPageText) -> String {
 pub(super) fn restore(
     markdown: &str,
     source: &std::path::Path,
+    encodings: &crate::font_encoding::FontEncodings,
     check: impl Fn() -> anyhow::Result<()>,
 ) -> anyhow::Result<String> {
     if !DETACHED.is_match(markdown) && !BYLINE.is_match(markdown) && !STACKED.is_match(markdown) {
@@ -413,7 +424,12 @@ pub(super) fn restore(
             && let Ok(page) = doc.pages().get(number - 1)
             && let Ok(text) = page.text()
         {
-            let lines = candidate_lines(&text);
+            let fonts = if body.contains('′') {
+                encodings.page(number as u32)
+            } else {
+                Default::default()
+            };
+            let lines = candidate_lines(&text, &fonts);
             let repaired = repair_page(body, &lines);
             let repaired = if byline {
                 restore_byline(&repaired, &lines)
@@ -523,13 +539,19 @@ mod tests {
         for glyph in &mut line.glyphs {
             if glyph.ch == '′' {
                 glyph.raised = true;
+            }
+        }
+        let raw = "′ ′\n\nsource of radius $r (r < r$) is given by:";
+        assert_eq!(
+            repair_page(raw, std::slice::from_ref(&line)),
+            "source of radius r′ (r′ < r) is given by:"
+        );
+        for glyph in &mut line.glyphs {
+            if glyph.raised {
                 glyph.ch = '\u{5}';
             }
         }
-        assert_eq!(
-            repair_page("′ ′\n\nsource of radius $r (r < r$) is given by:", &[line]),
-            "source of radius r′ (r′ < r) is given by:"
-        );
+        assert_eq!(repair_page(raw, &[line]), raw);
         let line = source_line("(w) is 1 m s⁻¹.", "velocity scale");
         assert_eq!(
             repair_page(

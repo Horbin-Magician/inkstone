@@ -1,99 +1,7 @@
 //! Repair inline math whose simple-font glyphs were extracted as control characters.
-use lopdf::{Document, Object};
+use crate::font_encoding::{FontEncodings, PageFonts};
 use pdfium_render::prelude::*;
 use regex::Regex;
-use std::{collections::HashMap, path::Path};
-
-type Encoding = HashMap<u8, char>;
-
-// These are PostScript glyph names in the font's /Encoding /Differences,
-// not fixed character codes. The same byte can mean different things in two fonts.
-fn glyph(name: &[u8]) -> Option<char> {
-    let name = std::str::from_utf8(name).ok()?.split('.').next()?;
-    // Math fonts also use named optical-size variants outside the Adobe Glyph List.
-    let canonical = match name {
-        "Gamma1" => "Gamma",
-        "Delta1" => "Deltagreek",
-        "equal1" => "equal",
-        "prime" => "minute",
-        "parenleftbig" | "parenleftBig" | "parenleftbigg" | "parenleftBigg" => "parenleft",
-        "parenrightbig" | "parenrightBig" | "parenrightbigg" | "parenrightBigg" => "parenright",
-        _ => name,
-    };
-    if let Some(mapped) = pdf_encoding::glyphname_to_unicode(canonical) {
-        let mut chars = mapped.chars();
-        let ch = chars.next()?;
-        return chars.next().is_none().then_some(ch);
-    }
-    // Adobe production names can encode a single Unicode scalar directly.
-    let hex = name
-        .strip_prefix("uni")
-        .filter(|s| s.len() == 4)
-        .or_else(|| {
-            name.strip_prefix('u')
-                .filter(|s| (4..=6).contains(&s.len()))
-        })?;
-    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    char::from_u32(u32::from_str_radix(hex, 16).ok()?)
-}
-
-fn encoding(doc: &Document, font: &lopdf::Dictionary) -> Encoding {
-    let mut result = Encoding::new();
-    if let Ok(diffs) = font
-        .get_deref(b"Encoding", doc)
-        .and_then(Object::as_dict)
-        .and_then(|d| d.get_deref(b"Differences", doc))
-        .and_then(Object::as_array)
-    {
-        let mut code = None;
-        for value in diffs {
-            match value {
-                Object::Integer(n) => code = u8::try_from(*n).ok(),
-                Object::Name(name) => {
-                    if let Some(n) = code
-                        && let Some(ch) = glyph(name)
-                    {
-                        result.insert(n, ch);
-                    }
-                    code = code.and_then(|n| n.checked_add(1));
-                }
-                _ => code = None,
-            }
-        }
-    }
-    result
-}
-
-fn font_map(doc: &Document, id: lopdf::ObjectId) -> HashMap<String, Option<Encoding>> {
-    let mut fonts = HashMap::new();
-    for font in doc.get_page_fonts(id).into_iter().flatten().map(|(_, f)| f) {
-        let Ok(name) = font.get(b"BaseFont").and_then(Object::as_name) else {
-            continue;
-        };
-        let Ok(name) = std::str::from_utf8(name) else {
-            continue;
-        };
-        let short = name
-            .split_once('+')
-            .filter(|(tag, _)| tag.len() == 6 && tag.bytes().all(|c| c.is_ascii_uppercase()))
-            .map_or(name, |(_, n)| n);
-        let codes = encoding(doc, font);
-        // PDFium can report the base name without its subset prefix.
-        for key in [name, short] {
-            fonts
-                .entry(key.to_owned())
-                .and_modify(|old: &mut Option<Encoding>| {
-                    if old.as_ref() != Some(&codes) {
-                        *old = None;
-                    }
-                })
-                .or_insert_with(|| Some(codes.clone()));
-        }
-    }
-    fonts
-}
 
 struct Run {
     text: String,
@@ -306,12 +214,7 @@ fn insert(body: &mut String, left: &str, right: &str, expr: Expression) {
     body.replace_range(replace_from..end, &repaired);
 }
 
-fn repair(
-    body: &str,
-    page: &PdfPage,
-    text: &PdfPageText,
-    fonts: &HashMap<String, Option<Encoding>>,
-) -> String {
+fn repair(body: &str, page: &PdfPage, text: &PdfPageText, fonts: &PageFonts) -> String {
     let mut out = body.to_owned();
     let mut runs = Vec::new();
     for obj in page.objects().iter() {
@@ -362,11 +265,10 @@ fn repair(
 
 pub(super) fn restore(
     markdown: &str,
-    source: &Path,
+    encodings: &FontEncodings,
     pdf: &PdfDocument,
     check: impl Fn() -> anyhow::Result<()>,
 ) -> anyhow::Result<String> {
-    let mut fonts = None;
     let mut output = String::new();
     let mut end = 0;
     let mut pages = crate::paper::MARKER.captures_iter(markdown).peekable();
@@ -386,15 +288,8 @@ pub(super) fn restore(
                 .all()
                 .chars()
                 .any(|c| c.is_ascii_control() && !c.is_whitespace())
-            && let Some((doc, ids)) = fonts.get_or_insert_with(|| {
-                Document::load(source).ok().map(|d| {
-                    let ids = d.get_pages();
-                    (d, ids)
-                })
-            })
-            && let Some(id) = ids.get(&(n as u32))
         {
-            output.push_str(&repair(body, &page, &text, &font_map(doc, *id)));
+            output.push_str(&repair(body, &page, &text, &encodings.page(n as u32)));
         } else {
             output.push_str(body);
         }
@@ -406,7 +301,6 @@ pub(super) fn restore(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lopdf::dictionary;
 
     fn run(raw: &str, text: &str, x: f32, y: f32, size: f32) -> Run {
         Run {
@@ -416,40 +310,6 @@ mod tests {
             y,
             size,
         }
-    }
-
-    #[test]
-    fn reads_standard_and_unicode_glyph_names_without_guessing_unknown_codes() {
-        for (name, ch) in [
-            ("lambda", 'λ'),
-            ("prime", '′'),
-            ("lessequal", '≤'),
-            ("uni03C0.alt", 'π'),
-            ("u1D465", '𝑥'),
-            ("Gamma1", 'Γ'),
-        ] {
-            assert_eq!(glyph(name.as_bytes()), Some(ch));
-        }
-        for name in ["customGlyph", "uniD800", "uni00660069", "u+123"] {
-            assert_eq!(glyph(name.as_bytes()), None);
-        }
-    }
-
-    #[test]
-    fn resolves_codes_from_each_fonts_differences() {
-        let mut doc = Document::new();
-        let enc = doc.add_object(dictionary! {
-            "Differences" => vec![Object::Integer(17), Object::Name(b"Gamma1".to_vec()), Object::Name(b"unknown".to_vec()), Object::Name(b"equal1".to_vec())]
-        });
-        let first = encoding(&doc, &dictionary! { "Encoding" => enc });
-        let other = encoding(
-            &doc,
-            &dictionary! { "Encoding" => dictionary! {
-                "Differences" => vec![Object::Integer(17), Object::Name(b"parenrightbig".to_vec())]
-            }},
-        );
-        assert_eq!(first, HashMap::from([(17, 'Γ'), (19, '=')]));
-        assert_eq!(other.get(&17), Some(&')'));
     }
 
     #[test]

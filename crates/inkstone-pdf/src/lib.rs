@@ -21,6 +21,7 @@ pub fn open_pdf(path: &Path) -> Result<PdfDocument<'static>, String> {
 mod document;
 mod inline_math;
 pub use document::ParsedDocument;
+mod font_encoding;
 mod formula;
 mod paper;
 mod reflow;
@@ -63,8 +64,9 @@ pub fn convert(
     let input = if records.is_empty() { source } else { &marked };
     stage(Stage::ExtractDocument)?;
     let body = xberg::extract(components, input, options, staged, &check)?;
-    let body = superscript::restore(&body, source, &check)?;
-    let body = reflow::restore(&body, source, &check)?;
+    let encodings = font_encoding::FontEncodings::new(source);
+    let body = superscript::restore(&body, source, &encodings, &check)?;
+    let body = reflow::restore(&body, source, &encodings, &check)?;
     let body = formula::insert(body, &records);
     anyhow::ensure!(
         !body.trim().is_empty(),

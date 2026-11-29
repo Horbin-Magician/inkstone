@@ -62,12 +62,13 @@ fn body_lines(page: &PdfPage) -> Option<Vec<SourceLine>> {
 pub(super) fn restore(
     markdown: &str,
     source: &std::path::Path,
+    encodings: &crate::font_encoding::FontEncodings,
     check: impl Fn() -> anyhow::Result<()>,
 ) -> anyhow::Result<String> {
     let Ok(doc) = crate::open_pdf(source) else {
         return Ok(crate::paper::clean_pages(markdown, &[]));
     };
-    let markdown = crate::inline_math::restore(markdown, source, &doc, &check)?;
+    let markdown = crate::inline_math::restore(markdown, encodings, &doc, &check)?;
     let mut footers = Vec::new();
     let mut joins = HashSet::new();
     let mut urls = HashSet::new();
