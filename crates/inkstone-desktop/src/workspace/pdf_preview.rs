@@ -930,11 +930,10 @@ impl Render for Reader {
                     .on_click(cx.listener(|this, _, w, cx| this.open_find(w, cx))),
             );
         bar = bar.child(
-            markup_ui::action("pdf-markup-toggle", "标注")
-                .icon(super::ui::icon("pencil"))
+            tool("pdf-markup-toggle", "pencil", "展开或收起标注工具")
+                .debug_selector(|| "pdf-markup-toggle".into())
                 .selected(self.markup_open)
                 .toggled(self.markup_open)
-                .tooltip("展开或收起标注工具")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.markup_open = !this.markup_open;
                     if !this.markup_open {
@@ -948,8 +947,8 @@ impl Render for Reader {
                 })),
         );
         bar = bar.child(
-            markup_ui::action("pdf-reading-mode", "Markdown")
-                .tooltip("阅读 Markdown 附件")
+            tool("pdf-reading-mode", "file-markdown", "阅读 Markdown 附件")
+                .debug_selector(|| "pdf-reading-mode".into())
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(RequestMarkdown))),
         );
         let mut content = div().mx_auto().relative().w(px(logical)).h(px(self
