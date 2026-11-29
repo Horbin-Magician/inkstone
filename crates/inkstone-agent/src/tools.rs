@@ -2,6 +2,7 @@ use anyhow::{Context, Result, bail};
 use inkstone_core::{
     changes::{Change, ChangeSet},
     index::Index,
+    properties::parsed_markdown,
     vault::Vault,
 };
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,8 @@ pub struct Source {
     pub hash: String,
     pub range: Range<usize>,
     pub unsaved: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub parsed_pdf: bool,
 }
 pub fn hash(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
@@ -41,16 +44,24 @@ fn relative(path: &Path) -> bool {
             !name.starts_with('.') && !name.contains(['\\', ':'])
         })
 }
+fn is_pdf(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+}
+fn is_excluded(path: &Path, excluded: &[PathBuf]) -> bool {
+    let lower = PathBuf::from(path.to_string_lossy().to_lowercase());
+    excluded
+        .iter()
+        .any(|p| lower.starts_with(p.to_string_lossy().to_lowercase()))
+}
 impl Scope {
     pub fn allows(&self, path: &Path, excluded: &[PathBuf]) -> bool {
         relative(path)
-            && path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-            && !excluded.iter().any(|p| {
-                PathBuf::from(path.to_string_lossy().to_lowercase())
-                    .starts_with(p.to_string_lossy().to_lowercase())
-            })
+            && (is_pdf(path)
+                || path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("md")))
+            && !is_excluded(path, excluded)
             && match self {
                 Self::Notes(paths) => paths.iter().any(|p| p == path),
                 Self::Folder(folder) => {
@@ -84,6 +95,35 @@ fn read_indexable_note(vault: &Vault, path: &Path) -> Result<Option<String>> {
     })?))
 }
 
+fn read_pdf_text(path: &Path) -> Result<String> {
+    let document = lopdf::Document::load(path).context("无法读取 PDF")?;
+    let mut headings = BTreeMap::<usize, Vec<_>>::new();
+    if let Ok(outline) = document.get_toc() {
+        for entry in outline.toc {
+            headings.entry(entry.page).or_default().push(entry);
+        }
+    }
+    let mut text = String::new();
+    for page in document.get_pages().keys() {
+        if let Some(entries) = headings.get(&(*page as usize)) {
+            for entry in entries {
+                text.push_str(&"#".repeat(entry.level.clamp(1, 6)));
+                text.push(' ');
+                text.push_str(&entry.title);
+                text.push('\n');
+            }
+        }
+        text.push_str(&document.extract_text(&[*page])?);
+        text.push('\n');
+        anyhow::ensure!(text.len() <= MAX_NOTE_BYTES, "PDF 正文过大");
+    }
+    anyhow::ensure!(
+        !text.trim().is_empty(),
+        "PDF 没有可提取的文本，请先生成解析附件"
+    );
+    Ok(text)
+}
+
 /// Immutable per-run snapshot. All tool paths pass scope and Vault validation.
 pub struct ToolHost {
     pub web: crate::web::WebTools,
@@ -95,6 +135,8 @@ pub struct ToolHost {
     pub source_prefix: String,
     pub proposals: Vec<ChangeSet>,
     overrides: BTreeMap<PathBuf, (String, Range<usize>)>,
+    parsed_pdfs: BTreeSet<PathBuf>,
+    pdf_errors: BTreeMap<PathBuf, String>,
     read_ranges: BTreeMap<PathBuf, Vec<Range<usize>>>,
 }
 impl ToolHost {
@@ -119,6 +161,17 @@ impl ToolHost {
             if text.get(range.clone()).is_none() {
                 bail!("选区已失效");
             }
+            let path = if let Some(pdf) = inkstone_core::properties::parsed_pdf_source(&path) {
+                anyhow::ensure!(
+                    !is_excluded(&path, &excluded),
+                    "解析附件不在本次任务允许范围内"
+                );
+                vault.path(&path)?;
+                pdf
+            } else {
+                anyhow::ensure!(!is_pdf(&path), "PDF 快照应来自解析附件");
+                path
+            };
             overrides.insert(path, (text, range));
         }
         let paths = match &scope {
@@ -126,15 +179,47 @@ impl ToolHost {
             _ => vault.scan_files()?,
         };
         let mut updates = Vec::with_capacity(paths.len());
+        let mut parsed_pdfs = BTreeSet::new();
+        let mut pdf_errors = BTreeMap::new();
         for path in paths {
             if !scope.allows(&path, &excluded) {
                 continue;
             }
+            let pdf = if is_pdf(&path) {
+                match vault.file_path(&path) {
+                    Ok(file) => Some(file),
+                    Err(inkstone_core::vault::VaultError::Io(e))
+                        if e.kind() == ErrorKind::NotFound =>
+                    {
+                        continue;
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            } else {
+                None
+            };
             let text = if let Some((text, range)) = overrides.get(&path) {
+                if pdf.is_some() {
+                    parsed_pdfs.insert(path.clone());
+                }
                 if range.len() > MAX_NOTE_BYTES {
                     continue;
                 }
                 text[range.clone()].to_owned()
+            } else if let Some(pdf) = pdf {
+                let parsed = parsed_markdown(&path);
+                let body = (|| -> Result<String> {
+                    if !is_excluded(&parsed, &excluded) && vault.path(&parsed)?.try_exists()? {
+                        parsed_pdfs.insert(path.clone());
+                        return read_indexable_note(&vault, &parsed)?
+                            .context("解析附件不存在或过大");
+                    }
+                    read_pdf_text(&pdf)
+                })();
+                body.unwrap_or_else(|error| {
+                    pdf_errors.insert(path.clone(), error.to_string());
+                    String::new()
+                })
             } else {
                 let Some(text) = read_indexable_note(&vault, &path)? else {
                     continue;
@@ -154,6 +239,8 @@ impl ToolHost {
             source_prefix: String::new(),
             proposals: vec![],
             overrides,
+            parsed_pdfs,
+            pdf_errors,
             read_ranges: BTreeMap::new(),
         })
     }
@@ -222,7 +309,11 @@ impl ToolHost {
         if !self.scope.allows(path, &self.excluded) {
             bail!("路径不在本次任务允许范围内");
         }
-        self.vault.path(path)?;
+        if is_pdf(path) {
+            self.vault.file_path(path)?;
+        } else {
+            self.vault.path(path)?;
+        }
         Ok(())
     }
     fn cite(&mut self, path: &Path, range: Range<usize>) -> Result<Source> {
@@ -243,6 +334,7 @@ impl ToolHost {
             hash: hash(text),
             range,
             unsaved,
+            parsed_pdf: self.parsed_pdfs.contains(path),
         };
         self.sources.push(source.clone());
         Ok(source)
@@ -291,6 +383,9 @@ impl ToolHost {
             "read_note" | "outline" | "links" => {
                 let path = PathBuf::from(args["path"].as_str().context("缺少 path")?);
                 self.check(&path)?;
+                if let Some(error) = self.pdf_errors.get(&path) {
+                    bail!("{error}");
+                }
                 let note = self
                     .index
                     .notes
@@ -303,18 +398,11 @@ impl ToolHost {
                     );
                 }
                 if name == "links" {
-                    let links: Vec<_> = note
-                        .parsed
-                        .links
-                        .iter()
-                        .filter_map(|link| match self.index.resolve(&path, &link.target) {
-                            inkstone_core::index::Resolution::Found(target)
-                                if self.scope.allows(&target, &self.excluded) =>
-                            {
-                                Some(target)
-                            }
-                            _ => None,
-                        })
+                    let links: Vec<_> = self
+                        .index
+                        .outgoing(&path)
+                        .into_iter()
+                        .filter(|target| self.scope.allows(target, &self.excluded))
                         .skip(offset)
                         .take(limit)
                         .collect();
@@ -361,6 +449,7 @@ impl ToolHost {
                 let mut paths = BTreeSet::new();
                 for edit in edits {
                     let path = PathBuf::from(edit["path"].as_str().context("缺少 path")?);
+                    anyhow::ensure!(!is_pdf(&path), "PDF 仅供查阅");
                     self.check(&path)?;
                     if self.proposals.iter().flat_map(|s| &s.changes).any(|c| {
                         c.path.to_string_lossy().to_lowercase()
@@ -445,7 +534,7 @@ pub fn definitions() -> Vec<Value> {
         ),
         (
             "list_notes",
-            "分页列出授权范围内笔记",
+            "分页列出授权范围内的 Markdown 笔记和 PDF。PDF 以原文件路径列出，优先读取解析附件，其次读取 PDF 自身。",
             json!({"offset":{"type":"integer"},"limit":{"type":"integer"}}),
             vec![],
         ),
@@ -491,6 +580,98 @@ pub fn definitions() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pdf_tools_prefer_parsed_markdown_and_fall_back_to_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir(&root).unwrap();
+        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
+        let pdf = Path::new("paper.PDF");
+        std::fs::write(
+            root.join(pdf),
+            include_bytes!("../../inkstone-desktop/tests/fixtures/two-pages.pdf"),
+        )
+        .unwrap();
+        std::fs::write(root.join("note.md"), "[paper](paper.PDF)").unwrap();
+        let mut host = ToolHost::new(vault.clone(), Scope::Vault, vec![], None).unwrap();
+        let read = host.call("read_note", json!({"path":pdf})).unwrap();
+        assert!(read["text"].as_str().unwrap().contains("INKSTONE notes"));
+        assert!(!host.sources[0].parsed_pdf);
+        assert!(
+            !host.call("outline", json!({"path":pdf})).unwrap()["headings"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            host.call("links", json!({"path":pdf})).unwrap()["backlinks"],
+            json!(["note.md"])
+        );
+        assert!(
+            host.call(
+                "propose_changes",
+                json!({"changes":[{"path":pdf,"content":"new"}]})
+            )
+            .is_err()
+        );
+        let parsed = parsed_markdown(pdf);
+        std::fs::write(root.join(&parsed), "# 解析标题\n[[note]]").unwrap();
+        let mut host = ToolHost::new(vault, Scope::Vault, vec![], None).unwrap();
+        assert_eq!(
+            host.call("list_notes", json!({})).unwrap()["paths"],
+            json!(["note.md", pdf])
+        );
+        assert_eq!(
+            host.call("read_note", json!({"path":pdf})).unwrap()["text"],
+            "# 解析标题\n[[note]]"
+        );
+        assert!(host.sources[0].parsed_pdf);
+        assert_eq!(
+            host.call("links", json!({"path":pdf})).unwrap()["links"],
+            json!(["note.md"])
+        );
+        assert_eq!(
+            host.call("search_notes", json!({"query":"解析标题"}))
+                .unwrap()["matches"][0]["source"]["path"],
+            json!(pdf)
+        );
+        assert_eq!(
+            host.call("search_notes", json!({"query":"INKSTONE notes"}))
+                .unwrap()["matches"],
+            json!([])
+        );
+        assert!(host.call("read_note", json!({"path":parsed})).is_err());
+    }
+
+    #[test]
+    fn parsed_pdf_selection_limits_search_and_citation_ranges() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir(&root).unwrap();
+        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
+        let pdf = Path::new("paper.pdf");
+        std::fs::write(root.join(pdf), b"unused").unwrap();
+        let text = "包含未选内容。选区";
+        let selected = text.find("选区").unwrap()..text.len();
+        let mut host = ToolHost::new(
+            vault,
+            Scope::Notes(vec![pdf.into()]),
+            vec![],
+            Some((parsed_markdown(pdf), text.into(), selected.clone())),
+        )
+        .unwrap();
+        let read = host.call("read_note", json!({"path":pdf})).unwrap();
+        assert_eq!(read["text"], "选区");
+        assert_eq!(host.sources[0].range, selected);
+        assert_eq!(host.sources[0].hash, hash(text));
+        assert!(host.sources[0].parsed_pdf && host.sources[0].unsaved);
+        assert_eq!(
+            host.call("search_notes", json!({"query":"未选内容"}))
+                .unwrap()["matches"],
+            json!([])
+        );
+    }
+
     #[test]
     fn oversized_notes_are_skipped_before_decoding_and_cannot_be_proposed_as_new() {
         let dir = tempfile::tempdir().unwrap();

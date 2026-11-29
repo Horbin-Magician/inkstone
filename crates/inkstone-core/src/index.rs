@@ -366,7 +366,7 @@ impl Index {
         }
         self.backlinks = Arc::new(backlinks);
     }
-    fn outgoing(&self, from: &Path) -> Vec<PathBuf> {
+    pub fn outgoing(&self, from: &Path) -> Vec<PathBuf> {
         let Some(note) = self.notes.get(from) else {
             return vec![];
         };

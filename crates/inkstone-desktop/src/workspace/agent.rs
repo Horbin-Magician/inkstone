@@ -473,9 +473,19 @@ impl Workspace {
             self.agent.scope
         } {
             0 => match &snapshot {
-                Some((path, _, _)) => Scope::Notes(vec![path.clone()]),
+                Some((path, _, _)) => Scope::Notes(vec![
+                    inkstone_core::properties::parsed_pdf_source(path)
+                        .unwrap_or_else(|| path.clone()),
+                ]),
+                None if let Some(tab) = self
+                    .active
+                    .and_then(|index| self.tabs.get(index))
+                    .filter(|tab| pdf_preview::is_pdf(&tab.path)) =>
+                {
+                    Scope::Notes(vec![tab.path.clone()])
+                }
                 None => {
-                    self.agent.error = "请打开 Markdown 笔记，或选择文件夹 / 全库范围".into();
+                    self.agent.error = "请打开 Markdown 笔记或 PDF，或选择文件夹 / 全库范围".into();
                     cx.notify();
                     return;
                 }
@@ -785,14 +795,24 @@ impl Workspace {
         cx.notify();
     }
     fn agent_source(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+        if pdf_preview::is_pdf(&source.path) && !source.parsed_pdf {
+            self.pending_jump = None;
+            self.open_note(source.path, window, cx);
+            return;
+        }
+        let path = if source.parsed_pdf {
+            inkstone_core::properties::parsed_markdown(&source.path)
+        } else {
+            source.path
+        };
         self.pending_jump = Some((
-            source.path.clone(),
+            path.clone(),
             JumpTarget::Citation {
                 range: source.range,
                 hash: source.hash,
             },
         ));
-        self.open_note(source.path, window, cx);
+        self.open_note(path, window, cx);
         self.apply_jump(window, cx);
         cx.notify();
     }
@@ -2279,6 +2299,7 @@ mod tests {
             path: "b.md".into(),
             hash: inkstone_agent::tools::hash(text),
             range: 9..15,
+            parsed_pdf: false,
             unsaved: false,
         };
         let markup = citation_markdown(
@@ -2569,6 +2590,7 @@ mod tests {
                     path: "a.md".into(),
                     hash: String::new(),
                     range: 0..1,
+                    parsed_pdf: false,
                     unsaved: true,
                 });
                 let mut pending = proposal("old\n", "new\n");

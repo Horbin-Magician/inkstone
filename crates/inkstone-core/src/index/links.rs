@@ -267,7 +267,7 @@ impl Index {
         }
         if Path::new(path.as_ref())
             .extension()
-            .is_some_and(|e| !e.eq_ignore_ascii_case("md"))
+            .is_some_and(|e| !e.eq_ignore_ascii_case("md") && !e.eq_ignore_ascii_case("pdf"))
         {
             return (Resolution::Invalid, heading);
         }
@@ -283,6 +283,14 @@ impl Index {
         } else {
             resolved
         };
+        if Path::new(path.as_ref())
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+            && !matches!(&resolved, Resolution::Found(p) if p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")))
+            && !matches!(&resolved, Resolution::Ambiguous(_))
+        {
+            return (Resolution::Invalid, heading);
+        }
         (resolved, heading)
     }
     fn resolve_literal(&self, from: &Path, target: &str) -> Resolution {
@@ -300,6 +308,38 @@ impl Index {
         } else {
             from.parent().unwrap_or(Path::new("")).join(target)
         };
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+        {
+            let Some(pdf) = normalized(&path) else {
+                return Resolution::Invalid;
+            };
+            if self.notes.contains_key(&pdf) {
+                return Resolution::Found(pdf);
+            }
+            let candidates = if explicit {
+                self.by_path.get(&key(&pdf))
+            } else {
+                self.by_path
+                    .get(&key(&pdf))
+                    .or_else(|| self.by_stem.get(&super::stem_key(&pdf)))
+            };
+            let matches: Vec<_> = candidates
+                .into_iter()
+                .flatten()
+                .filter(|p| {
+                    p.extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+                })
+                .cloned()
+                .collect();
+            match matches.as_slice() {
+                [only] => return Resolution::Found(only.clone()),
+                [] => (),
+                _ => return Resolution::Ambiguous(matches),
+            }
+        }
         if path
             .extension()
             .is_none_or(|e| !e.eq_ignore_ascii_case("md"))
@@ -328,7 +368,17 @@ impl Index {
             .unwrap_or_default()
             .to_string_lossy()
             .to_lowercase();
-        let matches = self.by_stem.get(&stem).cloned().unwrap_or_default();
+        let matches: Vec<_> = self
+            .by_stem
+            .get(&stem)
+            .into_iter()
+            .flatten()
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            })
+            .cloned()
+            .collect();
         match matches.len() {
             0 => {
                 let mut aliases = self.by_alias.get(&stem).cloned().unwrap_or_default();
