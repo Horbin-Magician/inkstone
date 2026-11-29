@@ -45,16 +45,26 @@ fn acquire(path: &Path, url: &str, expected: &str, check: &impl Fn() -> Result<(
     file.persist(path)?;
     Ok(())
 }
-pub fn layout(dir: &Path, check: &impl Fn() -> Result<()>) -> Result<PathBuf> {
-    let cache = std::env::var_os("HF_HUB_CACHE")
+pub(crate) fn hub_cache() -> Option<PathBuf> {
+    std::env::var_os("HF_HUB_CACHE")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HF_HOME").map(|h| PathBuf::from(h).join("hub")))
-        .or_else(|| std::env::home_dir().map(|h| h.join(".cache/huggingface/hub")));
-    if let Some(cache) = cache {
-        let path = cache
-            .join("models--xberg-io--layout-models/snapshots")
-            .join(REV)
-            .join("rtdetr/model.onnx");
+        .or_else(|| std::env::home_dir().map(|h| h.join(".cache/huggingface/hub")))
+}
+
+pub(crate) fn layout_snapshot(cache: &Path) -> PathBuf {
+    cache
+        .join("models--xberg-io--layout-models/snapshots")
+        .join(REV)
+}
+
+pub(crate) fn reader_installed(dir: &Path) -> bool {
+    WEIGHTS.iter().all(|(name, _)| dir.join(name).is_file())
+}
+
+pub(super) fn layout(dir: &Path, check: &impl Fn() -> Result<()>) -> Result<PathBuf> {
+    if let Some(cache) = hub_cache() {
+        let path = layout_snapshot(&cache).join("rtdetr/model.onnx");
         if verified(&path, LAYOUT)? {
             return Ok(path);
         }
@@ -69,7 +79,7 @@ pub fn layout(dir: &Path, check: &impl Fn() -> Result<()>) -> Result<PathBuf> {
     )?;
     Ok(path)
 }
-pub fn reader(dir: &Path, check: &impl Fn() -> Result<()>) -> Result<super::model::Reader> {
+pub(super) fn reader(dir: &Path, check: &impl Fn() -> Result<()>) -> Result<super::model::Reader> {
     {
         let _lock = xberg::lock_install(dir, check)?;
         for (name, hash) in WEIGHTS {

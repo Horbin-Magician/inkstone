@@ -36,6 +36,43 @@ pub struct ParseOptions {
     pub formulas: bool,
 }
 
+impl ParseOptions {
+    pub fn missing_components(&self, components: &Path) -> Vec<&'static str> {
+        self.missing_in_cache(components, formula::assets::hub_cache().as_deref())
+    }
+
+    fn missing_in_cache(&self, components: &Path, cache: Option<&Path>) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        if !xberg::installed(components) {
+            missing.push("Xberg 本地引擎");
+        }
+        let layout = cache.map(formula::assets::layout_snapshot);
+        let cached = |file: &str| layout.as_ref().is_some_and(|p| p.join(file).is_file());
+        let models = components.join("formulas/models");
+        if !cached("rtdetr/model.onnx")
+            && (self.tables
+                || self.layout
+                || (self.formulas && !models.join("rtdetr.onnx").is_file()))
+        {
+            missing.push("论文版面模型");
+        }
+        if self.tables && !cached("tatr/model.onnx") {
+            missing.push("表格结构模型");
+        }
+        if self.formulas && !formula::assets::reader_installed(&models) {
+            missing.push("独立公式模型");
+        }
+        if self.ocr && !cache.is_some_and(|p| {
+            let snapshot = p.join("models--xberg-io--paddleocr-onnx-models/snapshots/bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8");
+            ["v6/det/small/model.onnx", "v6/rec/small/model.onnx", "v6/rec/small/dict.txt"]
+                .iter().all(|file| snapshot.join(file).is_file())
+        }) {
+            missing.push("中文扫描识别模型");
+        }
+        missing
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum Stage {
     PrepareEngine,
@@ -108,6 +145,34 @@ fn restore_paper_title(title: &str, mut markdown: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_components_follow_selected_models_and_shared_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut options = ParseOptions {
+            layout: false,
+            tables: false,
+            formulas: false,
+            ocr: false,
+        };
+        assert_eq!(options.missing_in_cache(root, None), ["Xberg 本地引擎"]);
+        options.formulas = true;
+        options.tables = true;
+        options.ocr = true;
+        let layout = formula::assets::layout_snapshot(root).join("rtdetr/model.onnx");
+        std::fs::create_dir_all(layout.parent().unwrap()).unwrap();
+        std::fs::write(layout, []).unwrap();
+        assert_eq!(
+            options.missing_in_cache(root, Some(root)),
+            [
+                "Xberg 本地引擎",
+                "表格结构模型",
+                "独立公式模型",
+                "中文扫描识别模型"
+            ]
+        );
+    }
+
     #[test]
     fn join_matching_title() {
         assert_eq!(
