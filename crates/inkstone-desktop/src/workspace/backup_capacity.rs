@@ -361,6 +361,7 @@ fn decision_label(decision: Decision) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::press_key;
     use core::prelude::v1::test;
 
     #[gpui::test]
@@ -664,18 +665,6 @@ mod tests {
             .unwrap();
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.simulate_resize(size(px(800.), px(500.)));
-        fn key(visual: &mut VisualTestContext, key: &str) {
-            let keystroke = Keystroke::parse(key).unwrap();
-            visual.simulate_event(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            visual.simulate_event(KeyUpEvent { keystroke });
-            for _ in 0..2 {
-                visual.update(|w, cx| w.draw(cx).clear(cx));
-            }
-        }
         let records = [
             "backup-record-0",
             "backup-record-1",
@@ -722,7 +711,7 @@ mod tests {
                     let end = (start + RECORDS_PER_PAGE).min(12);
                     let mut reached = Vec::new();
                     for _ in 0..65 {
-                        key(&mut visual, "tab");
+                        press_key(&mut visual, "tab");
                         if let Some(target) = visual.debug_bounds("focus-revealed-control") {
                             handle
                                 .update(&mut visual, |w, _, _| {
@@ -781,7 +770,7 @@ mod tests {
                         };
                         let mut found = false;
                         for _ in 0..65 {
-                            key(&mut visual, "tab");
+                            press_key(&mut visual, "tab");
                             if visual
                                 .debug_bounds("focus-revealed-control")
                                 .is_some_and(|b| Some(b) == visual.debug_bounds(selector))
@@ -791,7 +780,7 @@ mod tests {
                             }
                         }
                         assert!(found, "next-page button must be keyboard reachable");
-                        key(&mut visual, "enter");
+                        press_key(&mut visual, "enter");
                         handle
                             .update(&mut visual, |w, window, cx| {
                                 assert_eq!(
@@ -821,7 +810,7 @@ mod tests {
                     };
                     let mut found = false;
                     for _ in 0..65 {
-                        key(&mut visual, "shift-tab");
+                        press_key(&mut visual, "shift-tab");
                         if visual
                             .debug_bounds("focus-revealed-control")
                             .is_some_and(|b| Some(b) == visual.debug_bounds(selector))
@@ -831,7 +820,7 @@ mod tests {
                         }
                     }
                     assert!(found);
-                    key(&mut visual, "enter");
+                    press_key(&mut visual, "enter");
                     handle
                         .update(&mut visual, |w, window, cx| {
                             assert_eq!(

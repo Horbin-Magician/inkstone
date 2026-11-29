@@ -287,6 +287,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::press_key;
     use core::prelude::v1::test;
 
     #[gpui::test]
@@ -524,18 +525,6 @@ mod tests {
             .unwrap();
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.simulate_resize(size(px(800.), px(500.)));
-        fn key(v: &mut VisualTestContext, key: &str) {
-            let keystroke = Keystroke::parse(key).unwrap();
-            v.simulate_event(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            v.simulate_event(KeyUpEvent { keystroke });
-            for _ in 0..2 {
-                v.update(|w, cx| w.draw(cx).clear(cx));
-            }
-        }
         let rows = [
             "partial-file-0",
             "partial-file-1",
@@ -584,7 +573,7 @@ mod tests {
                 };
                 let mut found = false;
                 for _ in 0..75 {
-                    key(&mut visual, if step < 2 { "tab" } else { "shift-tab" });
+                    press_key(&mut visual, if step < 2 { "tab" } else { "shift-tab" });
                     if let (Some(target), Some(button)) = (
                         visual.debug_bounds("focus-revealed-control"),
                         visual.debug_bounds(selector),
@@ -610,7 +599,7 @@ mod tests {
                     }
                 }
                 assert!(found, "rem={rem}, page={page}: pager reachable by keyboard");
-                key(&mut visual, "enter");
+                press_key(&mut visual, "enter");
                 handle
                     .update(&mut visual, |w, window, cx| {
                         assert!(

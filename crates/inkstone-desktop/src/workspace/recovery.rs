@@ -714,6 +714,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::press_key;
     use core::prelude::v1::test;
 
     #[test]
@@ -1090,18 +1091,6 @@ mod tests {
             .unwrap();
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.simulate_resize(size(px(800.), px(500.)));
-        fn key(v: &mut VisualTestContext, key: &str) {
-            let keystroke = Keystroke::parse(key).unwrap();
-            v.simulate_event(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            v.simulate_event(KeyUpEvent { keystroke });
-            for _ in 0..2 {
-                v.update(|w, cx| w.draw(cx).clear(cx));
-            }
-        }
         let selectors = [
             "history-version-0",
             "history-version-1",
@@ -1152,7 +1141,7 @@ mod tests {
                 let navigation = if step < 2 { "tab" } else { "shift-tab" };
                 let mut reached = std::collections::BTreeSet::new();
                 for _ in 0..30 {
-                    key(&mut visual, navigation);
+                    press_key(&mut visual, navigation);
                     if let Some(target) = visual.debug_bounds("focus-revealed-control") {
                         handle
                             .update(&mut visual, |w, _, _| {
@@ -1204,7 +1193,7 @@ mod tests {
                 };
                 let mut found = false;
                 for _ in 0..30 {
-                    key(&mut visual, navigation);
+                    press_key(&mut visual, navigation);
                     if let (Some(target), Some(button)) = (
                         visual.debug_bounds("focus-revealed-control"),
                         visual.debug_bounds(selector),
@@ -1218,7 +1207,7 @@ mod tests {
                     }
                 }
                 assert!(found);
-                key(&mut visual, "enter");
+                press_key(&mut visual, "enter");
                 handle
                     .update(&mut visual, |w, window, cx| {
                         assert!(
@@ -1242,7 +1231,7 @@ mod tests {
             .unwrap();
         let mut found = false;
         for _ in 0..30 {
-            key(&mut visual, "tab");
+            press_key(&mut visual, "tab");
             if let (Some(target), Some(row)) = (
                 visual.debug_bounds("focus-revealed-control"),
                 visual.debug_bounds("history-version-11"),
@@ -1254,7 +1243,7 @@ mod tests {
             }
         }
         assert!(found);
-        key(&mut visual, "enter");
+        press_key(&mut visual, "enter");
         visual.run_until_parked();
         handle
             .update(&mut visual, |w, _, cx| {

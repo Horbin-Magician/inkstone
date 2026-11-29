@@ -1,6 +1,20 @@
 //! Dispatch platform defaults while keeping test cases readable in Windows notation.
 //! Custom bindings must remain literal when testing user overrides.
-use gpui::VisualTestContext;
+use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, VisualTestContext};
+
+/// Dispatch a physical key press and draw twice so focus and scroll changes settle.
+pub fn press_key(visual: &mut VisualTestContext, key: &str) {
+    let keystroke = Keystroke::parse(key).unwrap();
+    visual.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    visual.simulate_event(KeyUpEvent { keystroke });
+    for _ in 0..2 {
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+    }
+}
 
 pub fn keys(sequence: &str) -> String {
     sequence

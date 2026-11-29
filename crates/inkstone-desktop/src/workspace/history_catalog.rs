@@ -207,6 +207,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::press_key;
     use core::prelude::v1::test;
     #[gpui::test]
     fn repeated_catalog_refreshes_coalesce_and_publish_the_latest_request(cx: &mut TestAppContext) {
@@ -380,18 +381,6 @@ mod tests {
             .unwrap();
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.simulate_resize(size(px(800.), px(500.)));
-        fn key(v: &mut VisualTestContext, key: &str) {
-            let keystroke = Keystroke::parse(key).unwrap();
-            v.simulate_event(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            v.simulate_event(KeyUpEvent { keystroke });
-            for _ in 0..2 {
-                v.update(|w, cx| w.draw(cx).clear(cx));
-            }
-        }
         let selectors = [
             "history-catalog-row-0",
             "history-catalog-row-1",
@@ -418,7 +407,7 @@ mod tests {
                 let direction = if step < 2 { "tab" } else { "shift-tab" };
                 let mut reached = std::collections::BTreeSet::new();
                 for _ in 0..24 {
-                    key(&mut visual, direction);
+                    press_key(&mut visual, direction);
                     if let Some(target) = visual.debug_bounds("focus-revealed-control") {
                         handle
                             .update(&mut visual, |w, _, _| {
@@ -468,7 +457,7 @@ mod tests {
                 };
                 let mut found = false;
                 for _ in 0..24 {
-                    key(&mut visual, direction);
+                    press_key(&mut visual, direction);
                     if let (Some(target), Some(button)) = (
                         visual.debug_bounds("focus-revealed-control"),
                         visual.debug_bounds(selector),
@@ -482,7 +471,7 @@ mod tests {
                     }
                 }
                 assert!(found);
-                key(&mut visual, "enter");
+                press_key(&mut visual, "enter");
                 handle
                     .update(&mut visual, |w, window, cx| {
                         assert!(

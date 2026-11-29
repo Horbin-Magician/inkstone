@@ -427,6 +427,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::press_key;
     use core::prelude::v1::test;
     fn fixture() -> (PathBuf, Vault) {
         static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -505,21 +506,9 @@ mod tests {
                 window.focus(&w.ui.modal_focus, cx);
             })
         });
-        fn key(visual: &mut VisualTestContext, value: &str) {
-            let keystroke = Keystroke::parse(value).unwrap();
-            visual.simulate_event(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            visual.simulate_event(KeyUpEvent { keystroke });
-            for _ in 0..2 {
-                visual.update(|window, cx| window.draw(cx).clear(cx));
-            }
-        }
         let mut reached = false;
         for _ in 0..20 {
-            key(visual, "tab");
+            press_key(visual, "tab");
             if let (Some(row), Some(target)) = (
                 visual.debug_bounds("sync-cleanup-cancel-row"),
                 visual.debug_bounds("focus-revealed-control"),
@@ -531,7 +520,7 @@ mod tests {
             }
         }
         assert!(reached);
-        key(visual, "enter");
+        press_key(visual, "enter");
         visual.update(|window, cx| {
             let w = workspace.read(cx);
             assert!(w.ui.sync_recovery.cleanup_confirmation.is_none());
@@ -541,7 +530,7 @@ mod tests {
             );
             assert_eq!(w.file_writes.pending(), 0);
         });
-        key(visual, "escape");
+        press_key(visual, "escape");
         visual.update(|_, cx| assert!(!workspace.read(cx).ui.trash_open));
         assert!(vault.root.join(".inkstone-sync-old.backup").exists());
         std::fs::remove_dir_all(root).unwrap();
@@ -575,21 +564,9 @@ mod tests {
                 window.focus(&w.ui.modal_focus, cx);
             })
         });
-        fn key(visual: &mut VisualTestContext, value: &str) {
-            let keystroke = Keystroke::parse(value).unwrap();
-            visual.simulate_event(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            visual.simulate_event(KeyUpEvent { keystroke });
-            for _ in 0..2 {
-                visual.update(|window, cx| window.draw(cx).clear(cx));
-            }
-        }
         let mut reached = false;
         for _ in 0..20 {
-            key(visual, "tab");
+            press_key(visual, "tab");
             if let (Some(row), Some(target)) = (
                 visual.debug_bounds("sync-residue-cancel-row"),
                 visual.debug_bounds("focus-revealed-control"),
@@ -601,7 +578,7 @@ mod tests {
             }
         }
         assert!(reached);
-        key(visual, "enter");
+        press_key(visual, "enter");
         visual.update(|window, cx| {
             let w = workspace.read(cx);
             assert!(w.ui.sync_recovery.retain_confirmation.is_none());
@@ -611,7 +588,7 @@ mod tests {
             );
             assert_eq!(w.file_writes.pending(), 0);
         });
-        key(visual, "escape");
+        press_key(visual, "escape");
         visual.update(|_, cx| assert!(!workspace.read(cx).ui.trash_open));
         assert_eq!(std::fs::read(&metadata).unwrap(), bytes);
         assert!(
@@ -920,18 +897,6 @@ mod tests {
             .unwrap();
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.simulate_resize(size(px(800.), px(500.)));
-        fn key(v: &mut VisualTestContext, key: &str) {
-            let keystroke = Keystroke::parse(key).unwrap();
-            v.simulate_event(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            v.simulate_event(KeyUpEvent { keystroke });
-            for _ in 0..2 {
-                v.update(|w, cx| w.draw(cx).clear(cx));
-            }
-        }
         let selectors = [
             "sync-recovery-record-0",
             "sync-recovery-record-1",
@@ -958,7 +923,7 @@ mod tests {
                 let navigation = if step < 2 { "tab" } else { "shift-tab" };
                 let mut reached = std::collections::BTreeSet::new();
                 for _ in 0..30 {
-                    key(&mut visual, navigation);
+                    press_key(&mut visual, navigation);
                     if let Some(target) = visual.debug_bounds("focus-revealed-control") {
                         handle
                             .update(&mut visual, |w, _, _| {
@@ -1008,7 +973,7 @@ mod tests {
                 };
                 let mut found = false;
                 for _ in 0..30 {
-                    key(&mut visual, navigation);
+                    press_key(&mut visual, navigation);
                     if let (Some(target), Some(button)) = (
                         visual.debug_bounds("focus-revealed-control"),
                         visual.debug_bounds(selector),
@@ -1022,7 +987,7 @@ mod tests {
                     }
                 }
                 assert!(found);
-                key(&mut visual, "enter");
+                press_key(&mut visual, "enter");
                 handle
                     .update(&mut visual, |w, window, cx| {
                         assert!(
@@ -1082,18 +1047,6 @@ mod tests {
             .unwrap();
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.simulate_resize(size(px(800.), px(500.)));
-        fn key(v: &mut VisualTestContext, key: &str) {
-            let keystroke = Keystroke::parse(key).unwrap();
-            v.simulate_event(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            v.simulate_event(KeyUpEvent { keystroke });
-            for _ in 0..2 {
-                v.update(|w, cx| w.draw(cx).clear(cx));
-            }
-        }
         let selectors = [
             "sync-retained-record-0",
             "sync-retained-record-1",
@@ -1120,7 +1073,7 @@ mod tests {
                 let navigation = if step < 2 { "tab" } else { "shift-tab" };
                 let mut reached = std::collections::BTreeSet::new();
                 for _ in 0..30 {
-                    key(&mut visual, navigation);
+                    press_key(&mut visual, navigation);
                     if let Some(target) = visual.debug_bounds("focus-revealed-control") {
                         handle
                             .update(&mut visual, |w, _, _| {
@@ -1170,7 +1123,7 @@ mod tests {
                 };
                 let mut found = false;
                 for _ in 0..30 {
-                    key(&mut visual, navigation);
+                    press_key(&mut visual, navigation);
                     if let (Some(target), Some(button)) = (
                         visual.debug_bounds("focus-revealed-control"),
                         visual.debug_bounds(selector),
@@ -1184,7 +1137,7 @@ mod tests {
                     }
                 }
                 assert!(found);
-                key(&mut visual, "enter");
+                press_key(&mut visual, "enter");
                 handle
                     .update(&mut visual, |w, window, cx| {
                         assert!(
@@ -1233,22 +1186,10 @@ mod tests {
             .unwrap();
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.simulate_resize(size(px(800.), px(500.)));
-        fn key(v: &mut VisualTestContext, value: &str) {
-            let keystroke = Keystroke::parse(value).unwrap();
-            v.simulate_event(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            v.simulate_event(KeyUpEvent { keystroke });
-            for _ in 0..2 {
-                v.update(|window, cx| window.draw(cx).clear(cx));
-            }
-        }
         for rem in [16., 24.] {
             visual.update(|window, _| window.set_rem_size(px(rem)));
             for (step, page) in [0, 1, 2, 1, 0].into_iter().enumerate() {
-                key(&mut visual, "tab");
+                press_key(&mut visual, "tab");
                 for i in 0..12 {
                     let selector = [
                         "sync-missing-record-0",
@@ -1285,7 +1226,7 @@ mod tests {
                 };
                 let mut found = false;
                 for _ in 0..40 {
-                    key(&mut visual, "tab");
+                    press_key(&mut visual, "tab");
                     if let (Some(target), Some(button)) = (
                         visual.debug_bounds("focus-revealed-control"),
                         visual.debug_bounds(selector),
@@ -1308,7 +1249,7 @@ mod tests {
                     }
                 }
                 assert!(found, "missing pager {selector}, rem={rem}");
-                key(&mut visual, "enter");
+                press_key(&mut visual, "enter");
                 handle
                     .update(&mut visual, |w, window, cx| {
                         assert!(
