@@ -11,6 +11,9 @@ static BYLINE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^\*\*((?:[0-9]{1,2} ){2,})([^*\r\n]+)\*\*\r?\n\r?\n((?:- \*\*[^*\r\n]+\*\*(?:\r?\n|$))+)").unwrap()
 });
 
+static STACKED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\*([A-Za-z])\*~\*([⁰¹²³⁴⁵⁶⁷⁸⁹])([A-Za-z0-9])\*~").unwrap());
+
 const NORMAL: &str = "0123456789−-+";
 const RAISED: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁻⁺";
 
@@ -303,12 +306,89 @@ fn restore_byline(text: &str, lines: &[Line]) -> String {
     output
 }
 
+#[derive(Clone, Copy)]
+struct Positioned {
+    ch: char,
+    x: f32,
+    y: f32,
+    size: f32,
+}
+
+fn script_pair(base: Positioned, top: Positioned, bottom: Positioned) -> bool {
+    base.ch.is_ascii_alphabetic()
+        && top.ch.is_ascii_digit()
+        && bottom.ch.is_ascii_alphanumeric()
+        && top.size < base.size * 0.92
+        && bottom.size < base.size * 0.92
+        && top.y - base.y > base.size * 0.13
+        && base.y - bottom.y > base.size * 0.10
+        && (top.y - bottom.y) < base.size * 1.5
+        && (top.x - bottom.x).abs() < base.size * 0.2
+        && (0.0..base.size * 1.4).contains(&(top.x - base.x))
+}
+
+fn restore_stacked(body: &str, page: &PdfPageText) -> String {
+    let chars = page.chars();
+    let mut positions = chars.iter().filter_map(|glyph| {
+        let ch = glyph.unicode_char()?;
+        if ch.is_whitespace() {
+            return None;
+        }
+        let (x, y) = glyph.origin().ok()?;
+        Some(Positioned {
+            ch,
+            x: x.value,
+            y: y.value,
+            size: glyph.scaled_font_size().value,
+        })
+    });
+    let (Some(mut base), Some(mut second)) = (positions.next(), positions.next()) else {
+        return body.into();
+    };
+    let mut pairs = std::collections::HashSet::new();
+    for third in positions {
+        let (top, bottom) = if second.y > third.y {
+            (second, third)
+        } else {
+            (third, second)
+        };
+        if script_pair(base, top, bottom) {
+            pairs.insert((
+                base.ch,
+                Glyph {
+                    ch: top.ch,
+                    raised: true,
+                }
+                .displayed(),
+                bottom.ch,
+            ));
+        }
+        base = second;
+        second = third;
+    }
+    STACKED
+        .replace_all(body, |m: &regex::Captures<'_>| {
+            let key = (
+                m[1].chars().next().unwrap(),
+                m[2].chars().next().unwrap(),
+                m[3].chars().next().unwrap(),
+            );
+            if pairs.contains(&key) {
+                let power = RAISED.chars().position(|ch| ch == key.1).unwrap();
+                format!("${}_{}^{power}$", key.0, key.2)
+            } else {
+                m[0].to_owned()
+            }
+        })
+        .into_owned()
+}
+
 pub(super) fn restore(
     markdown: &str,
     source: &std::path::Path,
     check: impl Fn() -> anyhow::Result<()>,
 ) -> anyhow::Result<String> {
-    if !DETACHED.is_match(markdown) && !BYLINE.is_match(markdown) {
+    if !DETACHED.is_match(markdown) && !BYLINE.is_match(markdown) && !STACKED.is_match(markdown) {
         return Ok(markdown.into());
     }
     let Ok(doc) = crate::open_pdf(source) else {
@@ -327,15 +407,21 @@ pub(super) fn restore(
         let body = &markdown[boundary..offset];
         let number = marker[1].parse::<i32>().ok().filter(|&n| n > 0);
         let byline = number == Some(1) && BYLINE.is_match(body);
-        if (DETACHED.is_match(body) || byline)
+        let stacked = STACKED.is_match(body);
+        if (DETACHED.is_match(body) || byline || stacked)
             && let Some(number) = number
             && let Ok(page) = doc.pages().get(number - 1)
             && let Ok(text) = page.text()
         {
             let lines = candidate_lines(&text);
             let repaired = repair_page(body, &lines);
-            if byline {
-                output.push_str(&restore_byline(&repaired, &lines));
+            let repaired = if byline {
+                restore_byline(&repaired, &lines)
+            } else {
+                repaired
+            };
+            if STACKED.is_match(&repaired) {
+                output.push_str(&restore_stacked(&repaired, &text));
             } else {
                 output.push_str(&repaired);
             }
@@ -392,6 +478,31 @@ mod tests {
             repair_page(raw, &lines),
             "wind speed is set to 0 m s⁻¹. The domain extends 1.6 km³ along x.\n\n0 K m⁻¹ and 0.08 K m⁻¹ above."
         );
+    }
+
+    #[test]
+    fn requires_both_scripts_to_share_a_horizontal_position() {
+        let base = Positioned {
+            ch: 'z',
+            x: 20.,
+            y: 40.,
+            size: 10.,
+        };
+        let top = Positioned {
+            ch: '2',
+            x: 24.,
+            y: 43.5,
+            size: 7.,
+        };
+        let bottom = Positioned {
+            ch: 'i',
+            x: 24.1,
+            y: 37.,
+            size: 7.,
+        };
+        assert!(script_pair(base, top, bottom));
+        assert!(!script_pair(base, top, Positioned { x: 30., ..bottom }));
+        assert!(!script_pair(base, top, Positioned { y: 40., ..bottom }));
     }
 
     #[test]
