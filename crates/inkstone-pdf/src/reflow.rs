@@ -17,6 +17,7 @@ fn boundary(left: &str, right: &str) -> Option<Boundary> {
 struct SourceLine {
     text: String,
     x: f32,
+    y: f32,
     size: i32,
 }
 
@@ -44,6 +45,7 @@ fn body_lines(page: &PdfPage) -> Option<Vec<SourceLine>> {
             current = Some(SourceLine {
                 text: ch.into(),
                 x: x.value,
+                y: y.value,
                 size: (glyph.scaled_font_size().value * 2.).round() as i32,
             });
         }
@@ -102,11 +104,16 @@ pub(super) fn restore(
         if lines.is_empty() {
             previous = None;
         }
-        for line in lines {
+        for (i, line) in lines.into_iter().enumerate() {
             // An indented first line or a column change is a separate paragraph.
             if let Some(prev) = &previous
                 && line.x <= prev.x + 2.0
-                && prev.x - line.x <= line.size as f32
+                && (prev.x - line.x <= line.size as f32
+                    // An inline expression can lift symbols off the baseline, making
+                    // PDFium start a new text run at the punctuation after the formula.
+                    || (i > 0 && prev.text.starts_with(['.', ',', ';'])
+                        && starts_with_decimal(&line.text)
+                        && (0.4 * line.size as f32..0.85 * line.size as f32).contains(&(prev.y - line.y))))
                 && let Some(key) = boundary(&prev.text, &line.text)
             {
                 joins.insert(key);
@@ -157,6 +164,17 @@ fn prose(block: &str) -> bool {
     block.starts_with(char::is_alphabetic) && !block.contains('\n')
 }
 
+// A typeset paragraph can wrap immediately before a measured value.
+fn starts_with_decimal(block: &str) -> bool {
+    let Some((whole, fraction)) = block.split_once('.') else {
+        return false;
+    };
+    !block.contains('\n')
+        && !whole.is_empty()
+        && whole.bytes().all(|b| b.is_ascii_digit())
+        && fraction.starts_with(|c: char| c.is_ascii_digit())
+}
+
 fn join_prose(markdown: &str, joins: &HashSet<Boundary>) -> String {
     let blocks: Vec<_> = markdown.split("\n\n").collect();
     let mut result = Vec::new();
@@ -171,7 +189,10 @@ fn join_prose(markdown: &str, joins: &HashSet<Boundary>) -> String {
                     .get(i + 1)
                     .is_some_and(|s| s.starts_with("**Fig.") || s.starts_with("**Figure "));
             let next = i + if float { 2 } else { 0 };
-            let Some(&following) = blocks.get(next).filter(|s| prose(s)) else {
+            let Some(&following) = blocks
+                .get(next)
+                .filter(|s| prose(s) || starts_with_decimal(s))
+            else {
                 break;
             };
             if !boundary(&paragraph, following).is_some_and(|key| joins.contains(&key)) {
@@ -202,6 +223,19 @@ mod tests {
             "See https://doi.org/10.1017/jfm.2018.160 and https://doi.org/10.1/ other."
         );
     }
+    #[test]
+    fn joins_a_decimal_continuation_only_at_a_verified_boundary() {
+        let left = "Measurements gave fitted values";
+        let right = "0.41 and 0.91, respectively.";
+        let body = format!("{left}\n\n{right}");
+        assert_eq!(join_prose(&body, &HashSet::new()), body);
+        assert_eq!(
+            join_prose(&body, &HashSet::from([boundary(left, right).unwrap()])),
+            format!("{left} {right}")
+        );
+        assert!(!starts_with_decimal("1. A numbered step"));
+    }
+
     #[test]
     fn keeps_caption_with_figure_and_requires_source_evidence() {
         let a = "A sentence is interrupted at the end of the";
