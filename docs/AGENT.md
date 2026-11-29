@@ -80,7 +80,7 @@ Agent 可以列举笔记、按正文或文件名检索、分段阅读、大纲�
 
 ```sh
 cargo test --locked -p inkstone-agent
-cargo run --locked -p inkstone-agent --example benchmark -- 1000
+cargo run --locked -p inkstone-agent --example agent_benchmark -- 1000
 ```
 
 不同供应商的“兼容 API”可能不支持相同的流式事件、工具调用或参数。已实现的是协议适配与本地契约测试，不代表所有供应商已认证。真实服务、Windows 原生操作、macOS 完整点击与读屏验收仍需补充；具体记录见 [验证指南](TESTING.md)。
