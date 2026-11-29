@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-pub(super) const VERSION: &str = "1.5.4";
+pub const VERSION: &str = "1.5.4";
 const MAC: &str = "xberg-cli-aarch64-apple-darwin";
 const WINDOWS: &str = "xberg-cli-x86_64-pc-windows-msvc";
 
@@ -29,16 +29,12 @@ fn release() -> Result<(&'static str, &'static str, &'static str)> {
     }
 }
 
-fn component_dir() -> PathBuf {
-    super::app_dir().join("components").join("xberg")
-}
-
 fn executable(dir: &Path) -> PathBuf {
     dir.join(if cfg!(windows) { "xberg.exe" } else { "xberg" })
 }
 
-pub(super) fn installed() -> bool {
-    executable(&component_dir().join(VERSION)).is_file()
+pub fn installed(components: &Path) -> bool {
+    executable(&components.join("xberg").join(VERSION)).is_file()
 }
 
 pub(super) fn lock_install(root: &Path, check: impl Fn() -> Result<()>) -> Result<fs::File> {
@@ -61,14 +57,14 @@ pub(super) fn lock_install(root: &Path, check: impl Fn() -> Result<()>) -> Resul
     Ok(lock)
 }
 
-pub(super) fn install(check: impl Fn() -> Result<()>) -> Result<()> {
-    let root = component_dir();
-    if installed() {
+pub fn install(components: &Path, check: impl Fn() -> Result<()>) -> Result<()> {
+    let root = components.join("xberg");
+    if installed(components) {
         return Ok(());
     }
     let (folder, extension, expected) = release()?;
     let _lock = lock_install(&root, &check)?;
-    if installed() {
+    if installed(components) {
         return Ok(());
     }
     let temp = tempfile::tempdir_in(&root)?;
@@ -167,16 +163,15 @@ fn run(mut command: Command, dir: &Path, check: impl Fn() -> Result<()>) -> Resu
 }
 
 pub(super) fn extract(
+    components: &Path,
     path: &Path,
-    layout: bool,
-    tables: bool,
-    ocr: bool,
+    options: &crate::ParseOptions,
     figures: &Path,
     check: impl Fn() -> Result<()>,
 ) -> Result<String> {
     let dir = tempfile::tempdir()?;
     let output = dir.path().join("note.md");
-    let mut command = Command::new(executable(&component_dir().join(VERSION)));
+    let mut command = Command::new(executable(&components.join("xberg").join(VERSION)));
     command
         .args([
             "extract",
@@ -196,16 +191,16 @@ pub(super) fn extract(
             "--output-dir",
         ])
         .arg(figures);
-    if layout || tables {
+    if options.layout || options.tables {
         command.args([
             "--layout",
             "true",
             "--use-layout-for-markdown",
             "--layout-table-model",
-            if tables { "tatr" } else { "disabled" },
+            if options.tables { "tatr" } else { "disabled" },
         ]);
     }
-    if ocr {
+    if options.ocr {
         command.args(["--config-json", r#"{"ocr":{"backend":"paddle-ocr","language":"ch","paddle_ocr_settings":{"model_version":"pp-ocrv6","model_tier":"small"}}}"#, "--ocr-scanned-pages"]);
     } else {
         command.args(["--ocr", "false"]);

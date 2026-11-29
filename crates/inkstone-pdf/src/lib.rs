@@ -17,3 +17,88 @@ pub fn open_pdf(path: &Path) -> Result<PdfDocument<'static>, String> {
             .map_err(|e| format!("无法打开 PDF：{e}"))
     })
 }
+
+mod formula;
+pub mod xberg;
+
+pub struct ParseOptions {
+    pub layout: bool,
+    pub tables: bool,
+    pub ocr: bool,
+    pub formulas: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Stage {
+    PrepareEngine,
+    RecognizeFormulas,
+    ExtractDocument,
+}
+
+/// Convert a PDF into Markdown with asset links relative to a fresh staging directory.
+pub fn convert(
+    source: &Path,
+    components: &Path,
+    staged: &Path,
+    options: &ParseOptions,
+    title: Option<&str>,
+    stage: impl Fn(Stage) -> anyhow::Result<()>,
+    check: impl Fn() -> anyhow::Result<()>,
+) -> anyhow::Result<String> {
+    stage(Stage::PrepareEngine)?;
+    xberg::install(components, &check)?;
+    let records = if options.formulas {
+        stage(Stage::RecognizeFormulas)?;
+        formula::recognize(components, source, staged, &check)?
+    } else {
+        Vec::new()
+    };
+    let marked = staged.join("marked.pdf");
+    let input = if records.is_empty() { source } else { &marked };
+    stage(Stage::ExtractDocument)?;
+    let body = xberg::extract(components, input, options, staged, check)?;
+    let body = formula::insert(body, &records);
+    Ok(match title {
+        Some(title) => restore_paper_title(title, body),
+        None => body,
+    })
+}
+
+// Join a line-wrapped title only when the local paper record confirms every word.
+fn restore_paper_title(title: &str, mut markdown: String) -> String {
+    let mut offset = 0;
+    let mut start = None;
+    let mut joined = String::new();
+    for line in markdown.split_inclusive('\n') {
+        let text = line.trim_end();
+        if let Some(part) = text.strip_prefix("# ") {
+            let first = *start.get_or_insert(offset);
+            if !joined.is_empty() {
+                joined.push(' ');
+            }
+            joined.push_str(part);
+            if joined.split_whitespace().eq(title.split_whitespace()) {
+                markdown.replace_range(first..offset + text.len(), &format!("# {joined}"));
+                break;
+            }
+        } else if start.is_some() && !text.is_empty() {
+            break;
+        }
+        offset += line.len();
+    }
+    markdown
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn join_matching_title() {
+        assert_eq!(
+            restore_paper_title("A long title", "# A long\n\n# title\n\nBody".into()),
+            "# A long title\n\nBody"
+        );
+        let other = "# First chapter\n\n# Second chapter";
+        assert_eq!(restore_paper_title("A long title", other.into()), other);
+    }
+}

@@ -3,6 +3,7 @@ use gpui_component::{
     Disableable,
     button::{Button, ButtonVariants},
 };
+use inkstone_pdf::{ParseOptions, Stage, xberg};
 use std::path::Path;
 
 impl Workspace {
@@ -68,7 +69,7 @@ impl Workspace {
             "安装 Xberg 引擎".into(),
             |progress| {
                 progress.stage("下载并校验引擎")?;
-                xberg::install(|| progress.check())
+                xberg::install(&app_dir().join("components"), || progress.check())
             },
             |this, result, _| {
                 result?;
@@ -87,8 +88,12 @@ impl Workspace {
         self.ui.settings = false;
         self.show_background_tasks(window, cx);
         let prefs = &self.ui.prefs;
-        let (layout, tables, ocr) = (prefs.pdf_layout, prefs.pdf_tables, prefs.pdf_ocr);
-        let formulas = prefs.pdf_formulas;
+        let options = ParseOptions {
+            layout: prefs.pdf_layout,
+            tables: prefs.pdf_tables,
+            ocr: prefs.pdf_ocr,
+            formulas: prefs.pdf_formulas,
+        };
         let target = path.clone();
         let retry = path.clone();
         let folder = prefs.locations.directory(Some(&path), false);
@@ -99,26 +104,22 @@ impl Workspace {
                 let folder = folder.map_err(anyhow::Error::msg)?;
                 let full = vault.file_path(&path)?;
                 let stamp = std::fs::metadata(&full)?.modified()?;
-                progress.stage("准备本地引擎")?;
-                xberg::install(|| progress.check())?;
                 let staged = tempfile::tempdir()?;
-                let records = if formulas {
-                    progress.stage("定位并识别独立公式 · 首次使用时下载模型")?;
-                    formula::recognize(&full, staged.path(), || progress.check())?
-                } else {
-                    Vec::new()
-                };
-                let input = if records.is_empty() {
-                    full.clone()
-                } else {
-                    staged.path().join("marked.pdf")
-                };
-                progress.stage("解析文档 · 首次使用时下载所需模型")?;
-                let body = xberg::extract(&input, layout, tables, ocr, staged.path(), || {
-                    progress.check()
-                })?;
-                let body = formula::insert(body, &records);
-                let body = restore_paper_title(&full, body);
+                let body = inkstone_pdf::convert(
+                    &full,
+                    &app_dir().join("components"),
+                    staged.path(),
+                    &options,
+                    paper_title(&full).as_deref(),
+                    |stage| {
+                        progress.stage(match stage {
+                            Stage::PrepareEngine => "准备本地引擎",
+                            Stage::RecognizeFormulas => "定位并识别独立公式 · 首次使用时下载模型",
+                            Stage::ExtractDocument => "解析文档 · 首次使用时下载所需模型",
+                        })
+                    },
+                    || progress.check(),
+                )?;
                 let (body, figures) =
                     link_figures(&vault, &folder, staged.path(), body, || progress.check())?;
                 Ok((folder, body, figures, stamp))
@@ -151,7 +152,7 @@ impl Workspace {
     }
 
     pub(super) fn pdf_parse_settings(&self, cx: &mut Context<Self>) -> AnyElement {
-        let installed = xberg::installed();
+        let installed = xberg::installed(&app_dir().join("components"));
         let engine = self.settings_row(
             "pdf-engine-row",
             "Xberg 本地引擎",
@@ -283,40 +284,14 @@ impl Workspace {
     }
 }
 
-// Join a line-wrapped title only when the local paper record confirms every word.
-fn restore_paper_title(source: &Path, mut markdown: String) -> String {
-    let props = attachment_properties::AttachmentProperties::open(source);
-    let Ok(Some(fields)) = props.source else {
-        return markdown;
-    };
-    let title = inkstone_core::properties::parse(&fields)
+fn paper_title(source: &Path) -> Option<String> {
+    let fields = attachment_properties::AttachmentProperties::open(source)
+        .source
+        .ok()??;
+    inkstone_core::properties::parse(&fields)
         .into_iter()
         .find(|field| field.name == "title")
-        .and_then(|field| serde_json::from_str::<String>(&field.value).ok());
-    let Some(title) = title else {
-        return markdown;
-    };
-    let mut offset = 0;
-    let mut start = None;
-    let mut joined = String::new();
-    for line in markdown.split_inclusive('\n') {
-        let text = line.trim_end();
-        if let Some(part) = text.strip_prefix("# ") {
-            let first = *start.get_or_insert(offset);
-            if !joined.is_empty() {
-                joined.push(' ');
-            }
-            joined.push_str(part);
-            if joined.split_whitespace().eq(title.split_whitespace()) {
-                markdown.replace_range(first..offset + text.len(), &format!("# {joined}"));
-                break;
-            }
-        } else if start.is_some() && !text.is_empty() {
-            break;
-        }
-        offset += line.len();
-    }
-    markdown
+        .and_then(|field| serde_json::from_str::<String>(&field.value).ok())
 }
 
 /// Commit this uniquely owned directory only after the note has been created.
@@ -443,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn paper_title_is_joined_only_when_the_metadata_matches() {
+    fn paper_title_reads_the_attachment_sidecar() {
         let dir = tempfile::tempdir().unwrap();
         let pdf = dir.path().join("paper.pdf");
         std::fs::write(
@@ -451,12 +426,7 @@ mod tests {
             "---\ntitle: A long title\n---\n",
         )
         .unwrap();
-        assert_eq!(
-            restore_paper_title(&pdf, "# A long\n\n# title\n\nBody".into()),
-            "# A long title\n\nBody"
-        );
-        let other = "# First chapter\n\n# Second chapter";
-        assert_eq!(restore_paper_title(&pdf, other.into()), other);
+        assert_eq!(paper_title(&pdf).as_deref(), Some("A long title"));
     }
 
     #[test]
@@ -504,18 +474,25 @@ mod tests {
         std::fs::create_dir_all(&root)?;
         let vault = Vault::open(&root, temp.path().join("recovery"))?;
         let work = tempfile::tempdir()?;
-        let records = formula::recognize(&source, work.path(), || Ok(()))?;
-        assert!(!records.is_empty());
-        xberg::install(|| Ok(()))?;
-        let body = xberg::extract(
-            &work.path().join("marked.pdf"),
-            true,
-            true,
-            false,
+        let body = inkstone_pdf::convert(
+            &source,
+            &app_dir().join("components"),
             work.path(),
+            &ParseOptions {
+                layout: true,
+                tables: true,
+                ocr: false,
+                formulas: true,
+            },
+            paper_title(&source).as_deref(),
+            |_| Ok(()),
             || Ok(()),
         )?;
-        let body = restore_paper_title(&source, formula::insert(body, &records));
+        let equations = std::fs::read_dir(work.path())?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("formula_"))
+            .count();
+        assert!(equations > 0);
         let (body, assets) = link_figures(&vault, Path::new(""), work.path(), body, || Ok(()))?;
         for (offset, _) in body.match_indices("[原式 · ") {
             let end = body[..offset].trim_end().strip_suffix("$$").unwrap();
@@ -530,7 +507,7 @@ mod tests {
             body.lines()
                 .filter(|line| line.starts_with("[原式 · "))
                 .count(),
-            records.len()
+            equations
         );
         for line in body.lines().filter(|line| line.starts_with("[原式 · ")) {
             let (_, link) = line.split_once("](").unwrap();

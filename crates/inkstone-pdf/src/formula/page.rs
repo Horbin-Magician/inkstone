@@ -132,13 +132,14 @@ fn equation_number(text: &PdfPageText, rect: PdfRect) -> Result<(PdfRect, Option
     Ok((rect, None))
 }
 pub(crate) fn recognize(
+    components: &Path,
     source: &Path,
     work: &Path,
     check: impl Fn() -> Result<()>,
 ) -> Result<Vec<Formula>> {
-    let models = super::super::app_dir().join("components/formulas/models");
+    let models = components.join("formulas/models");
     let mut layout = model::session(&assets::layout(&models, &check)?)?;
-    let mut doc = inkstone_pdf::open_pdf(source).map_err(anyhow::Error::msg)?;
+    let mut doc = crate::open_pdf(source).map_err(anyhow::Error::msg)?;
     let font = doc.fonts_mut().helvetica();
     let mut reader = None;
     let mut records = Vec::new();

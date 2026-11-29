@@ -3527,7 +3527,6 @@ dependencies = [
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
- "ort",
  "pdfium-render",
  "percent-encoding",
  "regex",
@@ -3547,7 +3546,17 @@ dependencies = [
 name = "inkstone-pdf"
 version = "0.6.0"
 dependencies = [
+ "anyhow",
+ "image",
+ "ort",
  "pdfium-render",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "similar",
+ "tempfile",
 ]
 
 [[package]]
