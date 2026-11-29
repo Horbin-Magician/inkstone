@@ -34,6 +34,43 @@ fn fixture(dir: &Path) -> PathBuf {
     pdf
 }
 #[gpui::test]
+fn markdown_button_reads_attachment_and_returns_to_pdf(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = fixture(dir.path());
+    let attachment = inkstone_core::properties::parsed_markdown(&pdf);
+    let (requests, _rx) = std::sync::mpsc::channel();
+    let (_tx, results) = async_channel::bounded(1);
+    let handle =
+        cx.add_window(|window, cx| Reader::with_worker(&pdf, requests, results, window, cx));
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(900.), px(700.)));
+    std::fs::write(&attachment, "# 解析正文").unwrap();
+    handle
+        .update(&mut visual, |reader, _, cx| {
+            reader.zoom = 1.5;
+            reader.attachment_updated(cx);
+        })
+        .unwrap();
+    click(&mut visual, "pdf-reading-mode");
+    visual.run_until_parked();
+    handle
+        .update(&mut visual, |reader, _, _| {
+            assert!(
+                matches!(&reader.markdown, MarkdownMode::Reading(text) if text == "# 解析正文")
+            );
+        })
+        .unwrap();
+    click(&mut visual, "pdf-reading-mode");
+    handle
+        .update(&mut visual, |reader, _, _| {
+            assert!(matches!(reader.markdown, MarkdownMode::Original));
+            assert_eq!(reader.zoom, 1.5);
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 #[ignore = "requires packaged PDFium beside the test executable"]
 fn pdf_page_text_edits_and_reopens(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);

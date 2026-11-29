@@ -186,6 +186,16 @@ impl Workspace {
                 .as_ref()
                 .map_or_else(|| path.clone(), |v| v.root.join(&path));
             let reader = cx.new(|cx| pdf_preview::Reader::new(full, window, cx));
+            cx.subscribe_in(
+                &reader,
+                window,
+                move |this, _, _: &pdf_preview::RequestParse, window, cx| {
+                    if let Some(tab) = this.tabs.iter().find(|tab| tab.id == id) {
+                        this.open_pdf_parse(tab.path.clone(), window, cx);
+                    }
+                },
+            )
+            .detach();
             cx.subscribe(&reader, |_, _, _: &pdf_preview::OutlineLoaded, cx| {
                 cx.notify()
             })

@@ -126,7 +126,7 @@ impl Workspace {
                     stage_markdown(&full, staged.path(), document, || progress.check())?;
                 Ok((attachment, stamp))
             },
-            move |this, result, _| {
+            move |this, result, cx| {
                 let (attachment, stamp) = result?;
                 let vault = this
                     .vault
@@ -139,6 +139,13 @@ impl Workspace {
                 attachment.persist(inkstone_core::properties::parsed_markdown(
                     &vault.file_path(&target)?,
                 ))?;
+                for tab in &this.tabs {
+                    if tab.path == target
+                        && let Some(TabPreview::Pdf(reader)) = &tab.preview
+                    {
+                        reader.update(cx, |reader, cx| reader.attachment_updated(cx));
+                    }
+                }
                 this.notifications
                     .publish(format!("已生成 Markdown 附件 · {}", target.display()));
                 Ok(())
