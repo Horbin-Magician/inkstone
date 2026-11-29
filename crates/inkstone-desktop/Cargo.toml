@@ -11,6 +11,7 @@ name = "inkstone"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "=0.22.1"
 async-channel = "=2.5.0"
 pdfium-render.workspace = true
 inkstone-pdf.workspace = true

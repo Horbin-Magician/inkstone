@@ -3,9 +3,18 @@ use std::ops::Range;
 
 /// Adjacent metadata for a binary attachment, including trash payloads.
 pub fn sidecar(file: &std::path::Path) -> std::path::PathBuf {
+    adjacent(file, ".properties.yaml")
+}
+
+/// Self-contained Markdown produced by parsing this attachment.
+pub fn parsed_markdown(file: &std::path::Path) -> std::path::PathBuf {
+    adjacent(file, ".parsed.md")
+}
+
+fn adjacent(file: &std::path::Path, suffix: &str) -> std::path::PathBuf {
     let mut name = std::ffi::OsString::from(".inkstone-");
     name.push(file.file_name().unwrap_or_default());
-    name.push(".properties.yaml");
+    name.push(suffix);
     file.with_file_name(name)
 }
 

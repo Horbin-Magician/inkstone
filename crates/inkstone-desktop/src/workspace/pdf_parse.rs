@@ -96,12 +96,10 @@ impl Workspace {
         };
         let target = path.clone();
         let retry = path.clone();
-        let folder = prefs.locations.directory(Some(&path), false);
         self.enqueue_task(
             format!("pdf-parse-{path:?}"),
             format!("解析 PDF · {}", path.display()),
             move |progress| {
-                let folder = folder.map_err(anyhow::Error::msg)?;
                 let full = vault.file_path(&path)?;
                 let stamp = std::fs::metadata(&full)?.modified()?;
                 let staged = tempfile::tempdir()?;
@@ -120,14 +118,13 @@ impl Workspace {
                     },
                     || progress.check(),
                 )?;
-                let (body, figures) =
-                    link_figures(&vault, &folder, staged.path(), document, || {
-                        progress.check()
-                    })?;
-                Ok((folder, body, figures, stamp))
+                progress.stage("保存 Markdown 附件")?;
+                let attachment =
+                    stage_markdown(&full, staged.path(), document, || progress.check())?;
+                Ok((attachment, stamp))
             },
             move |this, result, _| {
-                let (folder, body, figures, stamp) = result?;
+                let (attachment, stamp) = result?;
                 let vault = this
                     .vault
                     .as_ref()
@@ -136,16 +133,11 @@ impl Workspace {
                     std::fs::metadata(vault.file_path(&target)?)?.modified()? == stamp,
                     "PDF 已更改，请重新解析"
                 );
-                let reserved: Vec<_> = this.tabs.iter().map(|t| t.path.clone()).collect();
-                let note = save_note(vault, &folder, &target, &body, &reserved)?;
-                if let Some(figures) = figures {
-                    let _ = figures.keep();
-                }
-                this.changed_paths.insert(note.clone());
-                this.refresh_requested = true;
-                this.structure_changed = true;
+                attachment.persist(inkstone_core::properties::parsed_markdown(
+                    &vault.file_path(&target)?,
+                ))?;
                 this.notifications
-                    .publish(format!("已生成笔记 · {}", note.display()));
+                    .publish(format!("已生成 Markdown 附件 · {}", target.display()));
                 Ok(())
             },
             move |this, w, cx| this.parse_pdf(retry.clone(), w, cx),
@@ -247,7 +239,7 @@ impl Workspace {
             .debug_selector(|| "pdf-conversion-action".into())
             .primary()
             .label(if installed {
-                "生成笔记"
+                "生成 Markdown 附件"
             } else {
                 "下载并解析"
             })
@@ -296,111 +288,53 @@ fn paper_title(source: &Path) -> Option<String> {
         .and_then(|field| serde_json::from_str::<String>(&field.value).ok())
 }
 
-/// Commit this uniquely owned directory only after the note has been created.
-fn link_figures(
-    vault: &Vault,
-    folder: &Path,
+/// Stage one portable file, so replacing the Markdown also replaces all its figures.
+fn stage_markdown(
+    source: &Path,
     staged: &Path,
     document: ParsedDocument,
     check: impl Fn() -> anyhow::Result<()>,
-) -> anyhow::Result<(String, Option<tempfile::TempDir>)> {
-    if document.figures().len() == 0 {
-        return Ok((document.into_markdown(), None));
-    }
-    check()?;
-    let parent = if folder.as_os_str().is_empty() {
-        vault.root.clone()
-    } else {
-        vault.folder_path(folder)?
-    };
-    std::fs::create_dir_all(&parent)?;
-    let figures = tempfile::Builder::new()
-        .prefix("PDF-figures-")
-        .tempdir_in(parent)?;
-    let directory = figures.path();
-    let relative = directory.file_name().unwrap().to_string_lossy();
+) -> anyhow::Result<tempfile::NamedTempFile> {
+    use base64::{engine::general_purpose::STANDARD, write::EncoderWriter};
+    use std::io::Write;
+    let mut file = tempfile::Builder::new()
+        .prefix(".inkstone-")
+        .tempfile_in(source.parent().unwrap())?;
     let body = document.markdown();
-    let mut result = String::with_capacity(body.len());
     let mut offset = 0;
     for (target, name) in document.figures() {
         check()?;
-        let dest = directory.join(name);
-        if !dest.exists() {
-            std::fs::copy(staged.join(name), &dest)?;
+        let prefix = &body[offset..target.start];
+        // Keep the original equation caption as alt text for its embedded scan.
+        if let Some(start) = prefix
+            .rfind("[原式 · ")
+            .filter(|_| name.starts_with("formula_"))
+        {
+            write!(file, "{}!{}", &prefix[..start], &prefix[start..])?;
+        } else {
+            file.write_all(prefix.as_bytes())?;
         }
-        result.push_str(&body[offset..target.start]);
-        result.push_str(&format!("./{relative}/{name}"));
+        let ext = name.rsplit_once('.').unwrap().1;
+        let mime = match ext {
+            "jpg" => "jpeg",
+            "tif" => "tiff",
+            other => other,
+        };
+        write!(file, "data:image/{mime};base64,")?;
+        let mut encoder = EncoderWriter::new(&mut file, &STANDARD);
+        std::io::copy(&mut std::fs::File::open(staged.join(name))?, &mut encoder)?;
+        encoder.finish()?;
         offset = target.end;
     }
-    result.push_str(&body[offset..]);
-    Ok((result, Some(figures)))
-}
-
-fn save_note(
-    vault: &Vault,
-    folder: &Path,
-    source: &Path,
-    body: &str,
-    reserved: &[PathBuf],
-) -> anyhow::Result<PathBuf> {
-    use inkstone_core::locations::{LinkFormat, attachment_link};
-    let stem = source
-        .file_stem()
-        .ok_or_else(|| anyhow::anyhow!("无效的 PDF 文件名"))?
-        .to_string_lossy();
-    for serial in 1.. {
-        let name = if serial == 1 {
-            format!("{stem}.md")
-        } else {
-            format!("{stem} {serial}.md")
-        };
-        let note = folder.join(name);
-        let full = vault.path(&note)?;
-        if reserved
-            .iter()
-            .any(|p| p.to_string_lossy().to_lowercase() == note.to_string_lossy().to_lowercase())
-            || full.try_exists()?
-        {
-            continue;
-        }
-        let link = attachment_link(&note, source, &[], LinkFormat::Relative, true, false);
-        match vault.create(&note, &format!("来源：{link}\n\n{body}\n")) {
-            Ok(_) => return Ok(note),
-            Err(VaultError::Conflict { .. }) => continue,
-            Err(error) => return Err(error.into()),
-        }
-    }
-    unreachable!()
+    file.write_all(body[offset..].as_bytes())?;
+    file.as_file().sync_all()?;
+    Ok(file)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::prelude::v1::test;
-
-    #[test]
-    fn converted_note_preserves_existing_and_unsaved_names() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        std::fs::create_dir_all(root.join("PDF")).unwrap();
-        let vault = Vault::open(&root, dir.path().join("recovery")).unwrap();
-        std::fs::write(root.join("论文.md"), "existing").unwrap();
-        let note = save_note(
-            &vault,
-            Path::new(""),
-            Path::new("PDF/论文.pdf"),
-            "正文",
-            &["论文 2.md".into()],
-        )
-        .unwrap();
-        assert_eq!(note, Path::new("论文 3.md"));
-        let text = std::fs::read_to_string(root.join(note)).unwrap();
-        assert!(text.contains("论文.pdf") && text.contains("正文"));
-        assert_eq!(
-            std::fs::read_to_string(root.join("论文.md")).unwrap(),
-            "existing"
-        );
-    }
 
     #[test]
     fn paper_title_reads_the_attachment_sidecar() {
@@ -415,38 +349,22 @@ mod tests {
     }
 
     #[test]
-    fn inline_figures_resolve_and_are_rolled_back_until_the_note_is_saved() {
+    fn attachment_embeds_figures_without_writing_a_sibling_note() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        std::fs::create_dir(&root).unwrap();
-        let vault = Vault::open(&root, dir.path().join("recovery")).unwrap();
-        let staged = tempfile::tempdir().unwrap();
-        std::fs::write(staged.path().join("image_0.png"), b"figure").unwrap();
-        let (body, figures) = link_figures(
-            &vault,
-            Path::new("notes"),
-            staged.path(),
-            ParsedDocument::from_markdown(
-                "caption\n\n![](image_0.png)\n".into(),
-                staged.path(),
-                || Ok(()),
-            )
-            .unwrap(),
+        let pdf = dir.path().join("paper.pdf");
+        std::fs::write(dir.path().join("image_0.png"), b"figure").unwrap();
+        let document = ParsedDocument::from_markdown(
+            "caption\n![](image_0.png)".into(),
+            dir.path(),
             || Ok(()),
         )
         .unwrap();
-        let target = body
-            .lines()
-            .last()
-            .unwrap()
-            .strip_prefix("![](")
-            .unwrap()
-            .strip_suffix(')')
-            .unwrap();
-        let file = root.join("notes").join(target);
-        assert_eq!(std::fs::read(&file).unwrap(), b"figure");
-        drop(figures);
-        assert!(!file.exists());
+        let file = stage_markdown(&pdf, dir.path(), document, || Ok(())).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(file.path()).unwrap(),
+            "caption\n![](data:image/png;base64,ZmlndXJl)"
+        );
+        assert!(!dir.path().join("paper.md").exists());
     }
 
     #[test]
@@ -458,7 +376,6 @@ mod tests {
             .map(PathBuf::from)
             .unwrap_or_else(|| temp.path().join("vault"));
         std::fs::create_dir_all(&root)?;
-        let vault = Vault::open(&root, temp.path().join("recovery"))?;
         let work = tempfile::tempdir()?;
         let document = inkstone_pdf::convert(
             &source,
@@ -479,7 +396,7 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().starts_with("formula_"))
             .count();
         assert!(equations > 0);
-        let (body, assets) = link_figures(&vault, Path::new(""), work.path(), document, || Ok(()))?;
+        let body = document.markdown();
         for (offset, _) in body.match_indices("[原式 · ") {
             let end = body[..offset].trim_end().strip_suffix("$$").unwrap();
             let (_, latex) = end.rsplit_once("\n$$\n").unwrap();
@@ -495,18 +412,8 @@ mod tests {
                 .count(),
             equations
         );
-        for line in body.lines().filter(|line| line.starts_with("[原式 · ")) {
-            let (_, link) = line.split_once("](").unwrap();
-            assert!(root.join(link.trim_end_matches(')')).is_file());
-        }
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(root.join("自动识别.md"))
-            .and_then(|mut file| std::io::Write::write_all(&mut file, body.as_bytes()))?;
-        if let Some(dir) = assets {
-            let _ = dir.keep();
-        }
+        stage_markdown(&root.join("paper.pdf"), work.path(), document, || Ok(()))?
+            .persist(root.join("自动识别.md"))?;
         Ok(())
     }
 
@@ -573,7 +480,9 @@ mod tests {
             .center();
         visual.simulate_click(start, Modifiers::default());
         cx.run_until_parked();
-        let output = std::fs::read_to_string(root.join("论文.md")).unwrap();
+        let output =
+            std::fs::read_to_string(inkstone_core::properties::parsed_markdown(&root.join(pdf)))
+                .unwrap();
         assert!(output.contains("Inkstone reader") && output.contains("INKSTONE notes"));
     }
 }

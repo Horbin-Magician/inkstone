@@ -982,31 +982,39 @@ impl SaveGuard {
 fn move_with_properties(source: &Path, dest: &Path) -> io::Result<()> {
     let file = fs::File::open(source)?;
     file.try_lock().map_err(io::Error::other)?;
-    let before = crate::properties::sidecar(source);
-    let after = crate::properties::sidecar(dest);
-    if after.try_exists()? {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "目标附件属性文件已存在",
-        ));
-    }
-    match fs::symlink_metadata(&before) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return move_no_replace(source, dest),
-        Err(e) => return Err(e),
-        Ok(meta) if !meta.is_file() || is_reparse(&meta) => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "无效的附件属性文件",
-            ));
+    let mut moved = Vec::new();
+    let result = (|| {
+        for sidecar in [
+            crate::properties::sidecar,
+            crate::properties::parsed_markdown,
+        ] {
+            let before = sidecar(source);
+            let after = sidecar(dest);
+            if after.try_exists()? {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "目标附件已存在",
+                ));
+            }
+            match fs::symlink_metadata(&before) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+                Ok(meta) if !meta.is_file() || is_reparse(&meta) => {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "无效的附件文件"));
+                }
+                Ok(_) => {}
+            }
+            move_no_replace(&before, &after)?;
+            moved.push((before, after));
         }
-        Ok(_) => {}
+        move_no_replace(source, dest)
+    })();
+    if result.is_err() {
+        for (before, after) in moved.into_iter().rev() {
+            move_no_replace(&after, &before)?;
+        }
     }
-    move_no_replace(&before, &after)?;
-    if let Err(error) = move_no_replace(source, dest) {
-        move_no_replace(&after, &before)?;
-        return Err(error);
-    }
-    Ok(())
+    result
 }
 
 #[cfg(windows)]
@@ -1254,6 +1262,11 @@ mod tests {
             let new = Path::new("nested").join(name);
             fs::write(s.1.root.join(old), bytes).unwrap();
             fs::write(crate::properties::sidecar(&s.1.root.join(old)), b"fields").unwrap();
+            fs::write(
+                crate::properties::parsed_markdown(&s.1.root.join(old)),
+                b"parsed",
+            )
+            .unwrap();
             s.1.rename_file(old, &new).unwrap();
             assert!(!s.1.root.join(old).exists());
             assert_eq!(fs::read(s.1.file_path(&new).unwrap()).unwrap(), bytes);
@@ -1269,6 +1282,10 @@ mod tests {
                     .find(|e| e.original == new)
                     .unwrap();
             s.1.restore_trash(&entry).unwrap();
+            assert_eq!(
+                fs::read(crate::properties::parsed_markdown(&s.1.root.join(&new))).unwrap(),
+                b"parsed"
+            );
             assert_eq!(
                 fs::read(crate::properties::sidecar(&s.1.root.join(&new))).unwrap(),
                 b"fields"
