@@ -620,7 +620,6 @@ impl Workspace {
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.ui.settings_target = None;
         self.ui.settings_tab = tab;
-        self.ui.parse_target = None;
         self.ui.settings_scroll.set_offset(Point::default());
         self.ui.hotkey_recording = None;
         self.ui.hotkey_recording_focus = None;

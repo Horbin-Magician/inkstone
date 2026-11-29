@@ -1,66 +1,9 @@
 use super::*;
-use gpui_component::{
-    Disableable,
-    button::{Button, ButtonVariants},
-};
+use gpui_component::{Disableable, button::Button};
 use inkstone_pdf::{ParseOptions, ParsedDocument, Stage, xberg};
 use std::path::Path;
 
 impl Workspace {
-    pub(super) fn open_pdf_parse(
-        &mut self,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.ui.settings = true;
-        self.select_settings_tab(11, window, cx);
-        self.ui.parse_target = Some(path);
-        window.focus(&self.ui.modal_focus, cx);
-        cx.notify();
-    }
-
-    fn choose_parse_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(vault) = self.vault.clone() else {
-            return;
-        };
-        let generation = self.generation;
-        let dialog = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("选择库内 PDF".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = dialog.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.generation != generation {
-                    return;
-                }
-                match result {
-                    Ok(Ok(Some(paths))) => {
-                        // Vault roots are canonical, including the verbatim prefix on Windows.
-                        let selected = paths.first().and_then(|path| path.canonicalize().ok());
-                        let path = selected
-                            .as_ref()
-                            .and_then(|p| p.strip_prefix(&vault.root).ok())
-                            .filter(|p| pdf_preview::is_pdf(p) && vault.file_path(p).is_ok());
-                        if let Some(path) = path {
-                            this.ui.parse_target = Some(path.to_owned());
-                        } else {
-                            this.notifications
-                                .publish("请选择当前笔记库中的 PDF 文件".into());
-                        }
-                    }
-                    Ok(Ok(None)) => return,
-                    _ => this.notifications.publish("无法打开文件选择器".into()),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     fn install_xberg(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ui.settings = false;
         self.show_background_tasks(window, cx);
@@ -81,11 +24,10 @@ impl Workspace {
         );
     }
 
-    fn parse_pdf(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn parse_pdf(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.clone() else {
             return;
         };
-        self.ui.settings = false;
         self.show_background_tasks(window, cx);
         let prefs = &self.ui.prefs;
         let options = ParseOptions {
@@ -240,42 +182,6 @@ impl Workspace {
                 }));
             options.push(self.settings_row(id, title, hint, switch, !options.is_empty(), 12.));
         }
-        let target = self.ui.parse_target.clone().or_else(|| {
-            self.active
-                .and_then(|i| self.tabs.get(i))
-                .map(|t| t.path.clone())
-                .filter(|p| pdf_preview::is_pdf(p))
-        });
-        let name = target
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "从当前笔记库中选择 PDF".into());
-        let action = Button::new("pdf-parse-start")
-            .debug_selector(|| "pdf-conversion-action".into())
-            .primary()
-            .label(if installed {
-                "生成 Markdown 附件"
-            } else {
-                "下载并解析"
-            })
-            .disabled(target.is_none() || self.vault.is_none())
-            .on_click(cx.listener(move |this, _, w, cx| {
-                if let Some(path) = &target {
-                    this.parse_pdf(path.clone(), w, cx);
-                }
-            }));
-        let pick = Button::new("pdf-pick")
-            .label("选择文件")
-            .disabled(self.vault.is_none())
-            .on_click(cx.listener(|this, _, w, cx| this.choose_parse_pdf(w, cx)));
-        let output = self.settings_row(
-            "pdf-target-row",
-            "源文件",
-            &name,
-            div().flex().gap_2().child(pick).child(action),
-            false,
-            14.,
-        );
         div()
             .flex()
             .flex_1()
@@ -286,7 +192,6 @@ impl Workspace {
                     .gap_2()
                     .child(self.settings_title("PDF 解析"))
                     .child(self.settings_group("本地组件", vec![engine]))
-                    .child(self.settings_group("输出 Markdown", vec![output]))
                     .child(self.settings_group("按需模型 · 首次解析时下载", options)),
             )
             .into_any_element()
@@ -441,39 +346,8 @@ mod tests {
     }
 
     #[gpui::test]
-    fn pdf_picker_resolves_library_paths_and_rejects_external_files(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        std::fs::create_dir_all(root.join("papers")).unwrap();
-        std::fs::write(root.join("paper.pdf"), b"sample").unwrap();
-        std::fs::write(dir.path().join("external.pdf"), b"external").unwrap();
-        let handle = cx.add_window(Workspace::new);
-        handle
-            .update(cx, |w, win, cx| w.load_vault(root.clone(), win, cx))
-            .unwrap();
-        cx.run_until_parked();
-        for (selected, expected) in [
-            (dir.path().join("external.pdf"), None),
-            (
-                root.join("papers/../paper.pdf"),
-                Some(PathBuf::from("paper.pdf")),
-            ),
-        ] {
-            handle
-                .update(cx, |w, win, cx| w.choose_parse_pdf(win, cx))
-                .unwrap();
-            cx.simulate_path_prompt_response(|_| Some(vec![selected]));
-            cx.run_until_parked();
-            handle
-                .update(cx, |w, _, _| assert_eq!(w.ui.parse_target, expected))
-                .unwrap();
-        }
-    }
-
-    #[gpui::test]
     #[ignore = "downloads the pinned platform CLI and layout models"]
-    fn real_pdf_conversion_from_settings(cx: &mut TestAppContext) {
+    fn real_pdf_conversion_in_background(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("vault");
@@ -489,19 +363,9 @@ mod tests {
             .update(cx, |w, win, cx| w.load_vault(root.clone(), win, cx))
             .unwrap();
         cx.run_until_parked();
-        let mut visual = VisualTestContext::from_window(handle.into(), cx);
-        visual.simulate_resize(size(px(1180.), px(960.)));
         handle
-            .update(&mut visual, |w, win, cx| {
-                w.open_pdf_parse(pdf.clone(), win, cx)
-            })
+            .update(cx, |w, win, cx| w.parse_pdf(pdf.clone(), win, cx))
             .unwrap();
-        visual.update(|win, cx| win.draw(cx).clear(cx));
-        let start = visual
-            .debug_bounds("pdf-conversion-action")
-            .unwrap()
-            .center();
-        visual.simulate_click(start, Modifiers::default());
         cx.run_until_parked();
         let output =
             std::fs::read_to_string(inkstone_core::properties::parsed_markdown(&root.join(pdf)))

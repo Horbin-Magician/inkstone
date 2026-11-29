@@ -209,7 +209,7 @@ impl Workspace {
                         {
                             this.open_note(attachment, window, cx);
                         } else {
-                            this.open_pdf_parse(pdf, window, cx);
+                            this.parse_pdf(pdf, window, cx);
                         }
                     }
                 },
