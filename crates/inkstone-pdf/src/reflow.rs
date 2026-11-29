@@ -184,20 +184,25 @@ fn join_prose(markdown: &str, joins: &HashSet<Boundary>) -> String {
         i += 1;
         let mut figures = Vec::new();
         while prose(&paragraph) && !paragraph.trim_end().ends_with(['.', '!', '?', ':', '。']) {
-            let float = blocks.get(i).is_some_and(|s| s.starts_with("![](image_"))
-                && blocks
-                    .get(i + 1)
-                    .is_some_and(|s| s.starts_with("**Fig.") || s.starts_with("**Figure "));
-            let next = i + if float { 2 } else { 0 };
-            let Some(&following) = blocks
-                .get(next)
-                .filter(|s| prose(s) || starts_with_decimal(s))
-            else {
+            let follows = |index: usize| {
+                let text = *blocks.get(index)?;
+                ((prose(text) || starts_with_decimal(text))
+                    && boundary(&paragraph, text).is_some_and(|key| joins.contains(&key)))
+                .then_some((index, text))
+            };
+            let next_text = if blocks.get(i).is_some_and(|s| s.starts_with("![](image_")) {
+                // The source-line match identifies the continuation. An extracted
+                // figure can stand alone or have a caption in any language.
+                follows(i + 1).or_else(|| {
+                    let caption = blocks.get(i + 1)?.trim_start_matches(['*', '_']);
+                    if prose(caption) { follows(i + 2) } else { None }
+                })
+            } else {
+                follows(i)
+            };
+            let Some((next, following)) = next_text else {
                 break;
             };
-            if !boundary(&paragraph, following).is_some_and(|key| joins.contains(&key)) {
-                break;
-            }
             figures.extend_from_slice(&blocks[i..next]);
             paragraph.truncate(paragraph.trim_end().len());
             paragraph.push(' ');
@@ -234,6 +239,26 @@ mod tests {
             format!("{left} {right}")
         );
         assert!(!starts_with_decimal("1. A numbered step"));
+    }
+
+    #[test]
+    fn handles_unlabelled_images_and_captions_in_other_languages() {
+        let left = "The measurements are shown over the";
+        let right = "entire detection interval.";
+        let joins = HashSet::from([boundary(left, right).unwrap()]);
+        for figure in [
+            "![](image_1.png)",
+            "![](image_1.png)\n\n图 2 测量结果",
+            "![](image_1.png)\n\n**Abbildung 2** Messwerte",
+        ] {
+            let md = format!("{left}\n\n{figure}\n\n{right}");
+            assert_eq!(
+                join_prose(&md, &joins),
+                format!("{left} {right}\n\n{figure}")
+            );
+        }
+        let md = format!("{left}\n\n![](image_1.png)\n\n## Methods\n\n{right}");
+        assert_eq!(join_prose(&md, &joins), md);
     }
 
     #[test]
