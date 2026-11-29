@@ -79,7 +79,7 @@ fn restore_paper_title(title: &str, mut markdown: String) -> String {
     let mut joined = String::new();
     for line in markdown.split_inclusive('\n') {
         let text = line.trim_end();
-        if let Some(part) = text.strip_prefix("# ") {
+        if let Some(part) = text.strip_prefix("# ").or_else(|| text.strip_prefix("## ")) {
             let first = *start.get_or_insert(offset);
             if !joined.is_empty() {
                 joined.push(' ');
@@ -105,6 +105,13 @@ mod tests {
         assert_eq!(
             restore_paper_title("A long title", "# A long\n\n# title\n\nBody".into()),
             "# A long title\n\nBody"
+        );
+        assert_eq!(
+            restore_paper_title(
+                "A long title",
+                "Journal\n\n## A long\n\n## title\n\n## Abstract".into()
+            ),
+            "Journal\n\n# A long title\n\n## Abstract"
         );
         let other = "# First chapter\n\n# Second chapter";
         assert_eq!(restore_paper_title("A long title", other.into()), other);
