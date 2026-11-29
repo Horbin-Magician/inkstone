@@ -160,6 +160,7 @@ pub(super) fn extract(
     layout: bool,
     tables: bool,
     ocr: bool,
+    figures: &Path,
     check: impl Fn() -> Result<()>,
 ) -> Result<String> {
     let dir = tempfile::tempdir()?;
@@ -175,7 +176,15 @@ pub(super) fn extract(
             "markdown",
             "--output",
         ])
-        .arg(&output);
+        .arg(&output)
+        .args([
+            "--extract-images",
+            "true",
+            "--pdf-extract-images",
+            "true",
+            "--output-dir",
+        ])
+        .arg(figures);
     if layout || tables {
         command.args([
             "--layout",

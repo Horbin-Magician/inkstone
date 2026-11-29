@@ -101,11 +101,16 @@ impl Workspace {
                 progress.stage("准备本地引擎")?;
                 xberg::install(|| progress.check())?;
                 progress.stage("解析文档 · 首次使用时下载所需模型")?;
-                let body = xberg::extract(&full, layout, tables, ocr, || progress.check())?;
-                Ok((folder, body, stamp))
+                let staged = tempfile::tempdir()?;
+                let body = xberg::extract(&full, layout, tables, ocr, staged.path(), || {
+                    progress.check()
+                })?;
+                let (body, figures) =
+                    link_figures(&vault, &folder, staged.path(), body, || progress.check())?;
+                Ok((folder, body, figures, stamp))
             },
             move |this, result, _| {
-                let (folder, body, stamp) = result?;
+                let (folder, body, figures, stamp) = result?;
                 let vault = this
                     .vault
                     .as_ref()
@@ -116,6 +121,9 @@ impl Workspace {
                 );
                 let reserved: Vec<_> = this.tabs.iter().map(|t| t.path.clone()).collect();
                 let note = save_note(vault, &folder, &target, &body, &reserved)?;
+                if let Some(figures) = figures {
+                    let _ = figures.keep();
+                }
                 this.changed_paths.insert(note.clone());
                 this.refresh_requested = true;
                 this.structure_changed = true;
@@ -254,6 +262,62 @@ impl Workspace {
     }
 }
 
+/// Commit this uniquely owned directory only after the note has been created.
+fn link_figures(
+    vault: &Vault,
+    folder: &Path,
+    staged: &Path,
+    body: String,
+    check: impl Fn() -> anyhow::Result<()>,
+) -> anyhow::Result<(String, Option<tempfile::TempDir>)> {
+    use std::sync::LazyLock;
+    static FIGURE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?m)^!\[\]\((image_[0-9]+\.(?:png|jpe?g|webp|gif|bmp|tiff?))\)\r?$")
+            .unwrap()
+    });
+    let mut figures: Option<tempfile::TempDir> = None;
+    let mut result = String::new();
+    let mut offset = 0;
+    for image in FIGURE.captures_iter(&body) {
+        check()?;
+        let name = &image[1];
+        let source = staged.join(name);
+        if !source.is_file() {
+            continue;
+        }
+        if figures.is_none() {
+            let parent = if folder.as_os_str().is_empty() {
+                vault.root.clone()
+            } else {
+                vault.folder_path(folder)?
+            };
+            std::fs::create_dir_all(&parent)?;
+            figures = Some(
+                tempfile::Builder::new()
+                    .prefix("PDF-figures-")
+                    .tempdir_in(parent)?,
+            );
+        }
+        let directory = figures.as_ref().unwrap().path();
+        let dest = directory.join(name);
+        if !dest.exists() {
+            std::fs::copy(source, &dest)?;
+        }
+        let marker = image.get(0).unwrap();
+        result.push_str(&body[offset..marker.start()]);
+        result.push_str(&format!(
+            "![](./{}/{name})",
+            directory.file_name().unwrap().to_string_lossy()
+        ));
+        offset = marker.end();
+    }
+    if figures.is_none() {
+        return Ok((body, None));
+    }
+    result.push_str(&body[offset..]);
+    Ok((result, figures))
+}
+
 fn save_note(
     vault: &Vault,
     folder: &Path,
@@ -318,6 +382,40 @@ mod tests {
             std::fs::read_to_string(root.join("论文.md")).unwrap(),
             "existing"
         );
+    }
+
+    #[test]
+    fn inline_figures_resolve_and_are_rolled_back_until_the_note_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir(&root).unwrap();
+        let vault = Vault::open(&root, dir.path().join("recovery")).unwrap();
+        let staged = tempfile::tempdir().unwrap();
+        std::fs::write(staged.path().join("image_0.png"), b"figure").unwrap();
+        let (body, figures) = link_figures(
+            &vault,
+            Path::new("notes"),
+            staged.path(),
+            "caption
+
+![](image_0.png)
+"
+            .into(),
+            || Ok(()),
+        )
+        .unwrap();
+        let target = body
+            .lines()
+            .last()
+            .unwrap()
+            .strip_prefix("![](")
+            .unwrap()
+            .strip_suffix(')')
+            .unwrap();
+        let file = root.join("notes").join(target);
+        assert_eq!(std::fs::read(&file).unwrap(), b"figure");
+        drop(figures);
+        assert!(!file.exists());
     }
 
     #[gpui::test]
