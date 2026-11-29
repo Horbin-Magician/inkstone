@@ -39,10 +39,6 @@ impl ParsedDocument {
             .iter()
             .map(|r| (r.clone(), &self.markdown[r.clone()]))
     }
-
-    pub fn into_markdown(self) -> String {
-        self.markdown
-    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 //! PDF document access and conversion.
+use inkstone_core::paper_references::format_references;
 use pdfium_render::prelude::{PdfDocument, Pdfium};
 use std::{path::Path, sync::OnceLock};
 
@@ -25,7 +26,6 @@ mod font_encoding;
 mod formula;
 mod paper;
 mod reflow;
-pub use inkstone_core::paper_references::format_references;
 mod superscript;
 pub mod xberg;
 
