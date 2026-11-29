@@ -203,7 +203,9 @@ impl Render for EditorPane {
                             if !reference.wiki
                                 && inkstone_core::rendering::is_remote_image(&reference.target)
                             {
-                                return SharedUri::from(reference.target.clone()).into();
+                                return gpui_base::text::uri_image_source(
+                                    reference.target.clone().into(),
+                                );
                             }
                             if let Some(path) = inkstone_core::rendering::asset_path(
                                 &root,
@@ -215,7 +217,7 @@ impl Render for EditorPane {
                         }
                         root.join(".inkstone-missing-image").into()
                     } else if inkstone_core::rendering::is_remote_image(&raw) {
-                        uri.clone().into()
+                        gpui_base::text::uri_image_source(uri.clone())
                     } else {
                         image_dir
                             .join(

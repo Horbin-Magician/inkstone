@@ -26,6 +26,7 @@ pub use state::*;
 pub use stream_fade::TextViewMotion;
 pub use style::*;
 pub use text_view::*;
+pub use utils::uri_image_source;
 
 pub(crate) fn init(cx: &mut App) {
     state::init(cx);

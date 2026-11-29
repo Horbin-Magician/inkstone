@@ -752,7 +752,9 @@ fn element(
                             if !reference.wiki
                                 && inkstone_core::rendering::is_remote_image(&reference.target)
                             {
-                                return SharedUri::from(reference.target.clone()).into();
+                                return gpui_base::text::uri_image_source(
+                                    reference.target.clone().into(),
+                                );
                             }
                             return inkstone_core::rendering::asset_path(
                                 &root,

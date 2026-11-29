@@ -16,7 +16,7 @@ pub(super) struct Preview {
 pub(super) fn source(vault: Option<&Vault>, path: &std::path::Path) -> Option<ImageSource> {
     let raw = path.to_string_lossy();
     if inkstone_core::rendering::is_remote_image(&raw) {
-        return Some(SharedUri::from(raw.into_owned()).into());
+        return Some(gpui_base::text::uri_image_source(raw.into_owned().into()));
     }
     path.extension()
         .is_some_and(|ext| {
@@ -276,7 +276,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !reference.wiki && inkstone_core::rendering::is_remote_image(&reference.target) {
+        if !reference.wiki
+            && reference
+                .target
+                .get(..5)
+                .is_some_and(|s| s.eq_ignore_ascii_case("data:"))
+        {
+            let source = gpui_base::text::uri_image_source(reference.target.clone().into());
+            self.close_overlays(window, cx);
+            self.ui.diagram_preview = Some(cx.new(|cx| Preview::new(source, cx)));
+            window.focus(&self.ui.modal_focus, cx);
+            cx.notify();
+        } else if !reference.wiki && inkstone_core::rendering::is_remote_image(&reference.target) {
             self.open_preview_tab(PathBuf::from(&reference.target), window, cx);
         } else if let Some(vault) = &self.vault {
             if let Some(path) =
@@ -297,6 +308,44 @@ mod tests {
     use super::*;
     use crate::test_support::PlatformKeys;
     use core::prelude::v1::test;
+
+    #[gpui::test]
+    fn embedded_figure_opens_a_zoomable_preview(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let reference = inkstone_core::rendering::Reference {
+            from: ".inkstone-paper.pdf.parsed.md".into(),
+            target: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==".into(),
+            wiki: false,
+        };
+        let handle = cx.add_window(Workspace::new);
+        let decoded = Rc::new(Cell::new(false));
+        handle
+            .update(cx, |w, window, cx| {
+                w.preview_image_reference(&reference, window, cx);
+                w.ui.diagram_preview
+                    .as_ref()
+                    .unwrap()
+                    .update(cx, |preview, _| {
+                        let ImageSource::Custom(loader) = preview.source.clone() else {
+                            panic!("expected embedded image loader")
+                        };
+                        let decoded = decoded.clone();
+                        preview.source =
+                            ImageSource::from(move |window: &mut Window, cx: &mut App| {
+                                let result = loader(window, cx);
+                                decoded.set(result.as_ref().is_some_and(Result::is_ok));
+                                result
+                            });
+                    });
+            })
+            .unwrap();
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        for _ in 0..4 {
+            visual.run_until_parked();
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert!(decoded.get());
+    }
 
     #[gpui::test]
     fn pdf_tabs_reuse_and_preserve_source_bytes(cx: &mut TestAppContext) {

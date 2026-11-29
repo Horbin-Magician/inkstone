@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use data_url::DataUrl;
-use gpui::{Image, ImageFormat};
+use gpui::{App, Asset, Image, ImageCacheError, ImageFormat, ImageSource, RenderImage, SharedUri, Window};
 
 const NUMBERED_PREFIXES_1: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const NUMBERED_PREFIXES_2: &str = "abcdefghijklmnopqrstuvwxyz";
@@ -63,6 +63,30 @@ pub(super) fn data_url_image(url: &str) -> Option<Arc<Image>> {
     let format = ImageFormat::from_mime_type(&format!("{}/{}", mime.type_, mime.subtype))?;
     let (bytes, _fragment) = data_url.decode_to_vec().ok()?;
     Some(Arc::new(Image::from_bytes(format, bytes)))
+}
+
+/// Resolve an image URI supplied by an application's Markdown link resolver.
+pub fn uri_image_source(uri: SharedUri) -> ImageSource {
+    if uri.get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:")) {
+        return ImageSource::from(move |window: &mut Window, cx: &mut App| {
+            window.use_asset::<EmbeddedImage>(&uri, cx)
+        });
+    }
+    uri.into()
+}
+
+struct EmbeddedImage;
+impl Asset for EmbeddedImage {
+    type Source = SharedUri;
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+
+    fn load(uri: SharedUri, cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+        let renderer = cx.svg_renderer();
+        async move {
+            let image = data_url_image(&uri).ok_or_else(|| ImageCacheError::Asset("Invalid embedded image".into()))?;
+            Ok(image.to_image_data(renderer)?)
+        }
+    }
 }
 
 #[cfg(test)]
