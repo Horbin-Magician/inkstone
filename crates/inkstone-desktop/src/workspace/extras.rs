@@ -249,8 +249,13 @@ impl Workspace {
         }
         // Renames may update links in any note. Trash only affects documents
         // at the target path, so unrelated drafts must not consume the action.
+        let parsed = (!folder && pdf_preview::is_pdf(&old))
+            .then(|| inkstone_core::properties::parsed_markdown(&old));
         let needs_guard = |path: &std::path::Path| {
-            new.is_some() || path == old || (folder && path.starts_with(&old))
+            new.is_some()
+                || path == old
+                || parsed.as_deref() == Some(path)
+                || (folder && path.starts_with(&old))
         };
         if self.tabs.iter().any(|t| {
             needs_guard(&t.path)
@@ -330,14 +335,23 @@ impl Workspace {
                             this.ui.prefs.locations.relocate(&old, new);
                         }
                         let active = this.active.and_then(|i| this.tabs.get(i)).map(|t| t.id);
+                        let parsed_new = new
+                            .as_deref()
+                            .map(inkstone_core::properties::parsed_markdown);
+                        let relocated = |path: &std::path::Path| {
+                            if Some(path) == parsed.as_deref() {
+                                return Some(parsed_new.clone());
+                            }
+                            let suffix = path.strip_prefix(&old).ok()?;
+                            Some(
+                                new.as_ref()
+                                    .map(|to| if folder { to.join(suffix) } else { to.clone() }),
+                            )
+                        };
                         this.tabs.retain_mut(|tab| {
-                            if let Ok(suffix) = tab.path.strip_prefix(&old) {
-                                if let Some(new) = &new {
-                                    tab.path = if folder {
-                                        new.join(suffix)
-                                    } else {
-                                        new.clone()
-                                    };
+                            if let Some(destination) = relocated(&tab.path) {
+                                if let Some(destination) = destination {
+                                    tab.path = destination;
                                     if tab.attachment_properties.is_some()
                                         && let Some(vault) = &this.vault
                                     {
@@ -363,13 +377,9 @@ impl Workspace {
                             &mut this.ui.prefs.expanded_folders,
                         ] {
                             paths.retain_mut(|path| {
-                                if let Ok(suffix) = path.strip_prefix(&old) {
-                                    if let Some(new) = &new {
-                                        *path = if folder {
-                                            new.join(suffix)
-                                        } else {
-                                            new.clone()
-                                        };
+                                if let Some(destination) = relocated(path) {
+                                    if let Some(destination) = destination {
+                                        *path = destination;
                                     } else {
                                         return false;
                                     }
@@ -378,19 +388,18 @@ impl Workspace {
                             });
                         }
                         this.ui.closed.retain_mut(|closed| {
-                            if let Ok(suffix) = closed.view.path.strip_prefix(&old) {
-                                if let Some(new) = &new {
-                                    closed.view.path = if folder {
-                                        new.join(suffix)
-                                    } else {
-                                        new.clone()
-                                    };
+                            if let Some(destination) = relocated(&closed.view.path) {
+                                if let Some(destination) = destination {
+                                    closed.view.path = destination;
                                 } else {
                                     return false;
                                 }
                             }
                             true
                         });
+                        if let Some(parsed) = &parsed {
+                            this.relocate_navigation(parsed, parsed_new.as_deref(), false, cx);
+                        }
                         this.relocate_navigation(&old, new.as_deref(), folder, cx);
                         this.active = active
                             .and_then(|id| this.tabs.iter().position(|t| t.id == id))

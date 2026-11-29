@@ -102,6 +102,8 @@ impl Workspace {
             move |progress| {
                 let full = vault.file_path(&path)?;
                 let stamp = std::fs::metadata(&full)?.modified()?;
+                let attachment_stamp =
+                    attachment_version(&inkstone_core::properties::parsed_markdown(&full))?;
                 let staged = tempfile::tempdir()?;
                 let document = inkstone_pdf::convert(
                     &full,
@@ -124,10 +126,10 @@ impl Workspace {
                 progress.report("保存 Markdown 附件", Some(0.90))?;
                 let attachment =
                     stage_markdown(&full, staged.path(), document, || progress.check())?;
-                Ok((attachment, stamp))
+                Ok((attachment, stamp, attachment_stamp))
             },
             move |this, result, _| {
-                let (attachment, stamp) = result?;
+                let (attachment, stamp, attachment_stamp) = result?;
                 let vault = this
                     .vault
                     .as_ref()
@@ -142,7 +144,12 @@ impl Workspace {
                         && (tab.save.persistence.is_dirty() || tab.save.persistence.is_saving())),
                     "Markdown 附件有待保存的编辑，请保存后重新解析"
                 );
-                attachment.persist(vault.path(&attachment_path)?)?;
+                let full = vault.path(&attachment_path)?;
+                anyhow::ensure!(
+                    attachment_version(&full)? == attachment_stamp,
+                    "解析期间 Markdown 附件已更改，请重新解析"
+                );
+                attachment.persist(full)?;
                 this.refresh_requested = true;
                 this.notifications
                     .publish(format!("已生成 Markdown 附件 · {}", target.display()));
@@ -283,6 +290,14 @@ impl Workspace {
                     .child(self.settings_group("按需模型 · 首次解析时下载", options)),
             )
             .into_any_element()
+    }
+}
+
+fn attachment_version(path: &Path) -> std::io::Result<Option<(std::time::SystemTime, u64)>> {
+    match std::fs::metadata(path) {
+        Ok(meta) => Ok(Some((meta.modified()?, meta.len()))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 

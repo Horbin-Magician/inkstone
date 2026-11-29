@@ -117,6 +117,26 @@ fn markdown_button_reads_attachment_and_returns_to_pdf(cx: &mut TestAppContext) 
             );
         })
         .unwrap();
+    handle
+        .update(&mut visual, |w, window, cx| {
+            w.manage_tree_path(
+                "paper.pdf".into(),
+                Some("renamed.pdf".into()),
+                false,
+                window,
+                cx,
+            );
+        })
+        .unwrap();
+    visual.run_until_parked();
+    let renamed = inkstone_core::properties::parsed_markdown(Path::new("renamed.pdf"));
+    handle
+        .update(&mut visual, |w, _, cx| {
+            let tab = w.tabs.iter().find(|t| t.path == renamed).unwrap();
+            assert_eq!(tab.save.path.borrow().as_path(), renamed);
+            assert_eq!(tab.pane.read(cx).current_path, renamed);
+        })
+        .unwrap();
 }
 
 #[gpui::test]
