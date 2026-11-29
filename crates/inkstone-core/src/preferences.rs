@@ -114,6 +114,7 @@ impl Default for ViewState {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub pdf_auto_import: bool,
     pub pdf_layout: bool,
     pub pdf_tables: bool,
     pub pdf_ocr: bool,
@@ -188,6 +189,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            pdf_auto_import: true,
             pdf_layout: true,
             pdf_tables: true,
             pdf_ocr: false,

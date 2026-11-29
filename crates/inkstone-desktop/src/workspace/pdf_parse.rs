@@ -3,6 +3,16 @@ use gpui_component::{Disableable, button::Button};
 use inkstone_pdf::{ParseOptions, ParsedDocument, Stage, xberg};
 use std::path::Path;
 
+enum Conversion {
+    Existing,
+    Missing(Vec<&'static str>),
+    Ready {
+        attachment: tempfile::NamedTempFile,
+        stamp: std::time::SystemTime,
+        attachment_stamp: Option<(std::time::SystemTime, u64)>,
+    },
+}
+
 impl Workspace {
     fn install_xberg(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ui.settings = false;
@@ -25,10 +35,19 @@ impl Workspace {
     }
 
     pub(super) fn parse_pdf(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_background_tasks(window, cx);
+        self.queue_pdf_parse(path, false, cx);
+    }
+
+    pub(super) fn queue_pdf_parse(
+        &mut self,
+        path: PathBuf,
+        automatic: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(vault) = self.vault.clone() else {
             return;
         };
-        self.show_background_tasks(window, cx);
         let prefs = &self.ui.prefs;
         let options = ParseOptions {
             layout: prefs.pdf_layout,
@@ -46,10 +65,20 @@ impl Workspace {
                 let stamp = std::fs::metadata(&full)?.modified()?;
                 let attachment_stamp =
                     attachment_version(&inkstone_core::properties::parsed_markdown(&full))?;
+                let components = app_dir().join("components");
+                if automatic {
+                    if attachment_stamp.is_some() {
+                        return Ok(Conversion::Existing);
+                    }
+                    let missing = options.missing_components(&components);
+                    if !missing.is_empty() {
+                        return Ok(Conversion::Missing(missing));
+                    }
+                }
                 let staged = tempfile::tempdir()?;
                 let document = inkstone_pdf::convert(
                     &full,
-                    &app_dir().join("components"),
+                    &components,
                     staged.path(),
                     &options,
                     paper_title(&full).as_deref(),
@@ -68,10 +97,28 @@ impl Workspace {
                 progress.report("保存 Markdown 附件", Some(0.90))?;
                 let attachment =
                     stage_markdown(&full, staged.path(), document, || progress.check())?;
-                Ok((attachment, stamp, attachment_stamp))
+                Ok(Conversion::Ready {
+                    attachment,
+                    stamp,
+                    attachment_stamp,
+                })
             },
             move |this, result, _| {
-                let (attachment, stamp, attachment_stamp) = result?;
+                let (attachment, stamp, attachment_stamp) = match result? {
+                    Conversion::Existing => return Ok(()),
+                    Conversion::Missing(components) => {
+                        this.ui.pdf_download_notice = true;
+                        anyhow::bail!(
+                            "尚未下载{}。点击「重试」下载并解析。",
+                            components.join("、")
+                        );
+                    }
+                    Conversion::Ready {
+                        attachment,
+                        stamp,
+                        attachment_stamp,
+                    } => (attachment, stamp, attachment_stamp),
+                };
                 let vault = this
                     .vault
                     .as_ref()
@@ -130,6 +177,21 @@ impl Workspace {
             14.,
         );
         let prefs = &self.ui.prefs;
+        let auto = self.settings_row(
+            "pdf-auto-import",
+            "自动处理新导入的 PDF",
+            "识别元信息并生成 Markdown 附件。缺少组件时提醒下载。",
+            settings_ui::setting_switch("pdf-auto-import-switch")
+                .accessibility_label("自动处理新导入的 PDF")
+                .checked(prefs.pdf_auto_import)
+                .on_click(cx.listener(|this, value: &bool, _, cx| {
+                    this.ui.prefs.pdf_auto_import = *value;
+                    this.persist_workspace(cx);
+                    cx.notify();
+                })),
+            false,
+            14.,
+        );
         let mut options = Vec::new();
         for (id, title, hint, checked) in [
             (
@@ -191,6 +253,7 @@ impl Workspace {
                 self.settings_content()
                     .gap_2()
                     .child(self.settings_title("PDF 解析"))
+                    .child(self.settings_group("导入", vec![auto]))
                     .child(self.settings_group("本地组件", vec![engine]))
                     .child(self.settings_group("按需模型 · 首次解析时下载", options)),
             )
@@ -346,15 +409,14 @@ mod tests {
     }
 
     #[gpui::test]
-    #[ignore = "downloads the pinned platform CLI and layout models"]
-    fn real_pdf_conversion_in_background(cx: &mut TestAppContext) {
+    fn pdf_import_respects_preferences_and_reports_missing_components(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("vault");
         std::fs::create_dir(&root).unwrap();
-        let pdf = PathBuf::from("论文.pdf");
+        let source = temp.path().join("paper.PDF");
         std::fs::write(
-            root.join(&pdf),
+            &source,
             include_bytes!("../../tests/fixtures/two-pages.pdf"),
         )
         .unwrap();
@@ -364,9 +426,64 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         handle
-            .update(cx, |w, win, cx| w.parse_pdf(pdf.clone(), win, cx))
+            .update(cx, |w, win, cx| {
+                assert!(w.ui.prefs.pdf_auto_import);
+                w.ui.prefs.pdf_auto_import = false;
+                w.import_tree_files(vec![source.clone()], PathBuf::new(), win, cx);
+            })
             .unwrap();
         cx.run_until_parked();
+        assert!(root.join("paper.PDF").exists());
+        assert!(!inkstone_core::properties::sidecar(&root.join("paper.PDF")).exists());
+        handle
+            .update(cx, |w, win, cx| {
+                assert!(!w.ui.pdf_download_notice);
+                w.ui.prefs.pdf_auto_import = true;
+                let new = temp.path().join("new.PDF");
+                std::fs::copy(&source, &new).unwrap();
+                w.import_tree_files(vec![new], PathBuf::new(), win, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        handle
+            .update(cx, |w, _, _| {
+                assert!(w.ui.pdf_download_notice);
+                assert!(!w.ui.background_tasks_open);
+            })
+            .unwrap();
+        assert!(!inkstone_core::properties::parsed_markdown(&root.join("new.PDF")).exists());
+    }
+
+    #[gpui::test]
+    #[ignore = "requires packaged PDFium and the pinned platform CLI"]
+    fn imported_pdf_generates_metadata_and_markdown(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("vault");
+        std::fs::create_dir(&root).unwrap();
+        let pdf = PathBuf::from("论文.pdf");
+        std::fs::write(
+            temp.path().join(&pdf),
+            include_bytes!("../../tests/fixtures/two-pages.pdf"),
+        )
+        .unwrap();
+        xberg::install(&app_dir().join("components"), || Ok(())).unwrap();
+        let handle = cx.add_window(Workspace::new);
+        handle
+            .update(cx, |w, win, cx| w.load_vault(root.clone(), win, cx))
+            .unwrap();
+        cx.run_until_parked();
+        handle
+            .update(cx, |w, win, cx| {
+                w.ui.prefs.pdf_layout = false;
+                w.ui.prefs.pdf_tables = false;
+                w.import_tree_files(vec![temp.path().join(&pdf)], PathBuf::new(), win, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let metadata =
+            std::fs::read_to_string(inkstone_core::properties::sidecar(&root.join(&pdf))).unwrap();
+        assert!(metadata.contains("page_count: 2"));
         let output =
             std::fs::read_to_string(inkstone_core::properties::parsed_markdown(&root.join(pdf)))
                 .unwrap();

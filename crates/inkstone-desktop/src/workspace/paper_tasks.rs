@@ -18,6 +18,9 @@ impl Workspace {
     }
 
     pub(super) fn queue_paper(&mut self, path: &Path, manual: bool, cx: &mut Context<Self>) {
+        if !manual && !self.ui.prefs.pdf_auto_import {
+            return;
+        }
         let Some(vault) = self.vault.clone() else {
             return;
         };
@@ -54,42 +57,53 @@ impl Workspace {
                     lookup_error,
                 }))
             },
-            move |this, result, _| {
-                let Some(mut result) = result? else {
-                    return Ok(());
-                };
-                // Revalidate the vault path after any network wait and before publishing.
-                this.vault
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("笔记库已关闭"))?
-                    .file_path(&target)?;
-                if result
-                    .properties
-                    .source
-                    .as_ref()
-                    .ok()
-                    .and_then(|s| s.as_deref())
-                    != Some(&result.source)
-                {
-                    result.properties.save(result.source)?;
-                    this.folder_metadata = Default::default();
-
-                    for tab in this
-                        .tabs
-                        .iter_mut()
-                        .filter(|t| t.path == target && t.attachment_properties.is_some())
-                    {
-                        tab.attachment_properties = Some(result.properties.clone());
-                    }
+            move |this, result, cx| {
+                let recognized = this.apply_paper_recognition(&target, result);
+                if !manual && this.ui.prefs.pdf_auto_import {
+                    this.queue_pdf_parse(target, true, cx);
                 }
-                if let Some(error) = result.lookup_error {
-                    anyhow::bail!("已保留本地属性。{error}");
-                }
-                Ok(())
+                recognized
             },
             move |this, _, cx| this.queue_paper(&retry_path, true, cx),
             cx,
         );
+    }
+    fn apply_paper_recognition(
+        &mut self,
+        target: &Path,
+        result: anyhow::Result<Option<Recognition>>,
+    ) -> anyhow::Result<()> {
+        let Some(mut result) = result? else {
+            return Ok(());
+        };
+        // Revalidate the vault path after any network wait and before publishing.
+        self.vault
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("笔记库已关闭"))?
+            .file_path(target)?;
+        if result
+            .properties
+            .source
+            .as_ref()
+            .ok()
+            .and_then(|s| s.as_deref())
+            != Some(&result.source)
+        {
+            result.properties.save(result.source)?;
+            self.folder_metadata = Default::default();
+
+            for tab in self
+                .tabs
+                .iter_mut()
+                .filter(|t| t.path == target && t.attachment_properties.is_some())
+            {
+                tab.attachment_properties = Some(result.properties.clone());
+            }
+        }
+        if let Some(error) = result.lookup_error {
+            anyhow::bail!("已保留本地属性。{error}");
+        }
+        Ok(())
     }
 }
 

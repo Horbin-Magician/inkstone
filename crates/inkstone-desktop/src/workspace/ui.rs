@@ -195,6 +195,7 @@ pub(super) struct UiState {
     pub search_error: String,
     pub search_signature: Option<(String, bool, SortBy, bool)>,
     _property_list_subscription: Subscription,
+    pub pdf_download_notice: bool,
     pub background_tasks_open: bool,
     pub trash_open: bool,
     pub recovery_source: super::recovery_ui::Source,
@@ -543,6 +544,7 @@ impl UiState {
             search_error: String::new(),
             search_signature: None,
             _property_list_subscription: property_list_subscription,
+            pdf_download_notice: false,
             background_tasks_open: false,
             trash_open: false,
             recovery_source: Default::default(),
@@ -2689,6 +2691,18 @@ impl Render for Workspace {
                                     cx.listener(|this, _, w, cx| this.execute_command(16, w, cx)),
                                 ),
                         )
+                        .when(self.ui.pdf_download_notice, |bar| {
+                            bar.child(
+                                Button::new("pdf-download-reminder")
+                                    .ghost()
+                                    .compact()
+                                    .label("PDF 解析组件待下载")
+                                    .tooltip("查看缺少的组件，在对应任务中点击「重试」下载并解析")
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        this.show_background_tasks(w, cx)
+                                    })),
+                            )
+                        })
                         .child({
                             let active = self.background_tasks.active_count();
                             tool("status-background-tasks", "list-checks", "后台任务管理")

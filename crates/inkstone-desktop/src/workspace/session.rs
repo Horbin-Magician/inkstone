@@ -260,6 +260,7 @@ impl Workspace {
         self.leave_folder_list(cx);
         self.ui.tree_active = None;
         self.background_tasks.reset();
+        self.ui.pdf_download_notice = false;
         self.generation += 1;
         // Pending navigation belongs to the old vault, even if the new one has
         // the same relative paths or the load eventually fails.

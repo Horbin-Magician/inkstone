@@ -216,6 +216,7 @@ impl Workspace {
     }
 
     pub(super) fn show_background_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ui.pdf_download_notice = false;
         self.ui.background_tasks_open = true;
         window.focus(&self.ui.modal_focus, cx);
         cx.notify();
