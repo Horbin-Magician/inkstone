@@ -103,7 +103,20 @@ fn repair_row(names: &str, marks: &str, labels: &[Label]) -> Option<String> {
 }
 
 pub(super) fn restore(body: &str, lines: &[Vec<Character>]) -> String {
-    let labels: Vec<_> = lines.iter().filter_map(|line| label(line)).collect();
+    let mut labels: Vec<_> = lines.iter().filter_map(|line| label(line)).collect();
+    // PDFium can emit a hard line break after a raised footnote label.
+    // Test it against the next line using the same baseline and gap constraints.
+    for pair in lines.windows(2) {
+        let marks = &pair[0];
+        if marks.iter().any(|c| mark(c.ch))
+            && marks.iter().all(|c| c.ch.is_whitespace() || mark(c.ch))
+        {
+            let joined: Vec<_> = marks.iter().chain(&pair[1]).copied().collect();
+            if let Some(definition) = label(&joined) {
+                labels.push(definition);
+            }
+        }
+    }
     MARKERS
         .replace_all(body, |m: &regex::Captures<'_>| {
             let marks = compact(&m[1]);
@@ -160,6 +173,18 @@ mod tests {
                 .map(|(i, c)| ink(c, end + i as f32 * 4., y + 3., 7.)),
         );
         line
+    }
+
+    #[test]
+    fn joins_a_separate_source_line_only_for_an_adjacent_raised_label() {
+        let mut lines = vec![
+            vec![ink('*', 0., 3., 7.)],
+            author("A complete note.", "", 4., 0.),
+        ];
+        let markdown = "*\n\nA complete note.";
+        assert_eq!(restore(markdown, &lines), r"\* A complete note.");
+        lines[0][0].y += 12.;
+        assert_eq!(restore(markdown, &lines), markdown);
     }
 
     #[test]
