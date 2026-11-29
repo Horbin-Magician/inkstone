@@ -24,7 +24,9 @@ pub use document::ParsedDocument;
 mod font_encoding;
 mod formula;
 mod paper;
+mod references;
 mod reflow;
+pub use references::format_references;
 mod superscript;
 pub mod xberg;
 
@@ -76,7 +78,7 @@ pub fn convert(
         Some(title) => restore_paper_title(title, body),
         None => body,
     };
-    ParsedDocument::from_markdown(body, staged, check)
+    ParsedDocument::from_markdown(format_references(&body), staged, check)
 }
 
 // Join a line-wrapped title only when the local paper record confirms every word.
