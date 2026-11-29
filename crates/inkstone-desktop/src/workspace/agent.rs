@@ -23,12 +23,12 @@ use std::collections::BTreeMap;
 type AgentSnapshot = (PathBuf, String, std::ops::Range<usize>);
 
 const POLISH: &str = "请润色当前选区或笔记，保留原意，提出修改供我审阅。";
-const SUMMARY: &str = "请总结当前选区或笔记，列出要点并引用来源。";
+const SUMMARY: &str = "请总结当前资料或选区，列出要点并引用来源。";
 const PROBE_OK: &str = "流式连接与工具参数测试通过";
 const SCOPES: [(&str, &str); 4] = [
-    ("file-text", "当前笔记"),
+    ("file-text", "当前文件 / 选区"),
     ("folder", "指定文件夹"),
-    ("list", "指定笔记"),
+    ("list", "指定笔记或 PDF"),
     ("library", "整个笔记库"),
 ];
 const SUGGESTIONS: [(&str, &str, &str); 4] = [
@@ -37,12 +37,12 @@ const SUGGESTIONS: [(&str, &str, &str); 4] = [
     (
         "list-checks",
         "提取待办",
-        "请从当前选区或笔记中提取待办事项，整理为任务列表。",
+        "请从当前资料或选区中提取待办事项，整理为任务列表。",
     ),
     (
         "quote",
         "解释概念",
-        "请解释当前选区或笔记中的关键概念，并引用相关来源。",
+        "请解释当前资料或选区中的关键概念，并引用相关来源。",
     ),
 ];
 
@@ -117,8 +117,9 @@ impl State {
             secrets: secrets.unwrap_or_default(),
             fields,
             prompt,
-            scope_input: cx
-                .new(|cx| InputState::new(window, cx).placeholder("库内目录 / 笔记路径，逗号分隔")),
+            scope_input: cx.new(|cx| {
+                InputState::new(window, cx).placeholder("库内目录 / 笔记或 PDF 路径，逗号分隔")
+            }),
             scope: 0,
             mode: RequestMode::Chat,
             sessions: vec![Session::default()],
@@ -403,6 +404,18 @@ impl Workspace {
             }
         }
     }
+    fn agent_current_path(&self, cx: &Context<Self>) -> Option<PathBuf> {
+        if let Some(pane) = self.current_pane() {
+            let path = &pane.read(cx).current_path;
+            return Some(
+                inkstone_core::properties::parsed_pdf_source(path).unwrap_or_else(|| path.clone()),
+            );
+        }
+        self.active
+            .and_then(|index| self.tabs.get(index))
+            .filter(|tab| pdf_preview::is_pdf(&tab.path))
+            .map(|tab| tab.path.clone())
+    }
     fn agent_snapshot(
         &self,
         window: &mut Window,
@@ -466,24 +479,15 @@ impl Workspace {
                 }
             }
         };
+        let current_path = self.agent_current_path(cx);
         let input = self.agent.scope_input.read(cx).value();
         let scope = match if self.agent.mode == RequestMode::Probe {
             3
         } else {
             self.agent.scope
         } {
-            0 => match &snapshot {
-                Some((path, _, _)) => Scope::Notes(vec![
-                    inkstone_core::properties::parsed_pdf_source(path)
-                        .unwrap_or_else(|| path.clone()),
-                ]),
-                None if let Some(tab) = self
-                    .active
-                    .and_then(|index| self.tabs.get(index))
-                    .filter(|tab| pdf_preview::is_pdf(&tab.path)) =>
-                {
-                    Scope::Notes(vec![tab.path.clone()])
-                }
+            0 => match &current_path {
+                Some(path) => Scope::Notes(vec![path.clone()]),
                 None => {
                     self.agent.error = "请打开 Markdown 笔记或 PDF，或选择文件夹 / 全库范围".into();
                     cx.notify();
@@ -561,6 +565,7 @@ impl Workspace {
             scope,
             excluded: self.agent.settings.excluded.clone(),
             snapshot,
+            current_path,
             history,
             prompt,
         }));
@@ -1175,7 +1180,7 @@ impl Workspace {
                 div()
                     .text_center()
                     .text_color(colors.muted)
-                    .child("梳理笔记、提炼要点或打磨文字，修改都会先由你审阅"),
+                    .child("阅读论文、总结笔记或润色文字，修改都会先由你审阅"),
             )
             .child(suggestions)
     }
@@ -1749,26 +1754,23 @@ impl Workspace {
         let busy = self.agent.busy();
         let weak = cx.entity().downgrade();
         let scope = self.agent.scope;
-        // Name what "current note" means right now so users know what will be sent.
-        let current = self.current_pane().map(|pane| {
-            let pane = pane.read(cx);
-            let name = pane
-                .current_path
-                .file_stem()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            (name, !pane.editor.read(cx).selected_range().is_empty())
-        });
-        let scope_label = match (scope, &current) {
-            (0, Some((name, true))) => format!("选区 · {name}"),
-            (0, Some((name, false))) if !name.is_empty() => name.clone(),
-            (0, _) => "未打开笔记".into(),
-            (i, _) => SCOPES[i].1.into(),
+        let current = self.agent_current_path(cx);
+        let scope_label = if scope == 0 {
+            let selected = self
+                .current_pane()
+                .is_some_and(|pane| !pane.read(cx).editor.read(cx).selected_range().is_empty());
+            match current.as_ref().and_then(|path| path.file_name()) {
+                Some(name) if selected => format!("选区 · {}", name.to_string_lossy()),
+                Some(name) => name.to_string_lossy().into_owned(),
+                None => "未打开文件".into(),
+            }
+        } else {
+            SCOPES[scope].1.into()
         };
         let scope_button = Button::new("agent-scope")
             .ghost()
             .small()
-            .tooltip("发送给 Agent 的笔记范围")
+            .tooltip("发送给 Agent 的资料范围")
             .disabled(busy)
             .child(
                 div()
@@ -1781,26 +1783,22 @@ impl Workspace {
                     .child(icon("chevron-down").text_color(colors.muted)),
             )
             .dropdown_menu(move |mut menu, _, _| {
-                menu = menu.label("笔记范围");
+                menu = menu.label("资料范围");
                 for (i, (ico, label)) in SCOPES.into_iter().enumerate() {
                     let weak = weak.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(if i == 0 {
-                            "当前笔记 / 选区"
-                        } else {
-                            label
-                        })
-                        .icon(icon(ico))
-                        .checked(i == scope)
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |this, cx| {
-                                this.agent.scope = i;
-                                if matches!(i, 1 | 2) {
-                                    window.focus(&this.agent.scope_input.focus_handle(cx), cx);
-                                }
-                                cx.notify();
-                            });
-                        }),
+                        PopupMenuItem::new(label)
+                            .icon(icon(ico))
+                            .checked(i == scope)
+                            .on_click(move |_, window, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.agent.scope = i;
+                                    if matches!(i, 1 | 2) {
+                                        window.focus(&this.agent.scope_input.focus_handle(cx), cx);
+                                    }
+                                    cx.notify();
+                                });
+                            }),
                     );
                 }
                 menu
@@ -2379,6 +2377,40 @@ mod tests {
                 editor.update(cx, |s, cx| s.replace_all("new user edit", window, cx));
                 w.agent_apply(1, window, cx);
                 assert_eq!(editor.read(cx).value().as_ref(), "new user edit");
+            })
+            .unwrap();
+    }
+    #[gpui::test]
+    fn agent_uses_pdf_path_for_preview_and_parsed_editor(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir(&root).unwrap();
+        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
+        let paper = PathBuf::from("paper.PDF");
+        std::fs::write(
+            root.join(&paper),
+            include_bytes!("../../tests/fixtures/two-pages.pdf"),
+        )
+        .unwrap();
+        let parsed = inkstone_core::properties::parsed_markdown(&paper);
+        let handle = cx.add_window(Workspace::new);
+        handle
+            .update(cx, |w, window, cx| {
+                w.startup_pending = false;
+                w.vault = Some(vault);
+                w.open_note(paper.clone(), window, cx);
+                assert_eq!(w.agent_current_path(cx).as_ref(), Some(&paper));
+                assert!(w.agent_snapshot(window, cx).unwrap().is_none());
+                w.add_tab(
+                    parsed.clone(),
+                    Some("parsed text".into()),
+                    false,
+                    window,
+                    cx,
+                );
+                assert_eq!(w.agent_current_path(cx).as_ref(), Some(&paper));
+                assert_eq!(w.agent_snapshot(window, cx).unwrap().unwrap().0, parsed);
             })
             .unwrap();
     }
