@@ -122,34 +122,37 @@ impl Reader {
         };
         let (mut w, mut h) = input.dimensions();
         let mut filter = FilterType::Lanczos3;
-        let mut final_image = input.clone();
-        for _ in 0..10 {
+        let mut attempts = 0;
+        let encoder_input = loop {
+            attempts += 1;
             check()?;
-            let resized = if input.dimensions() == (w, h) {
-                input.clone()
+            let resized;
+            let image = if input.dimensions() == (w, h) {
+                &input
             } else {
-                imageops::resize(&input, w, h, filter)
+                resized = fit(imageops::resize(&input, w, h, filter));
+                &resized
             };
-            let Some(im) = pad(&fit(resized)) else {
+            let Some(im) = pad(image) else {
                 return Ok(String::new());
             };
-            final_image = im;
-            let out = self.resize.run(ort::inputs![pixels(&final_image)?])?;
+            let tensor = pixels(&im)?;
+            let out = self.resize.run(ort::inputs![&tensor])?;
             let (_, logits) = out[0].try_extract_tensor::<f32>()?;
             w = (argmax(logits)? as u32 + 1) * 32;
-            if w == final_image.width() {
-                break;
+            if w == im.width() || attempts == 10 {
+                break tensor;
             }
-            let r = w as f64 / final_image.width() as f64;
+            let r = w as f64 / im.width() as f64;
             h = ((h as f64 * r) as u32).clamp(1, 2048);
             filter = if r > 1. {
                 FilterType::Triangle
             } else {
                 FilterType::Lanczos3
             };
-        }
+        };
         // The reference uses near-zero temperature. Select the maximum logit directly.
-        let context = self.encoder.run(ort::inputs![pixels(&final_image)?])?;
+        let context = self.encoder.run(ort::inputs![encoder_input])?;
         let mut ids = vec![1i64];
         let mut result = String::new();
         for _ in 0..512 {
