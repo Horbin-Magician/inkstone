@@ -91,7 +91,7 @@ impl Workspace {
                     &self.index.files,
                 ) {
                     Some(path) => {
-                        let anchor = pdf_preview::is_pdf(&path)
+                        let anchor = is_pdf(&path)
                             .then(|| pdf_preview::SourceAnchor::parse(href))
                             .flatten();
                         self.open_attachment(path, window, cx);

@@ -46,11 +46,7 @@ impl Workspace {
         };
         let value = if creating {
             String::new()
-        } else if folder
-            || path
-                .extension()
-                .is_none_or(|ext| !ext.eq_ignore_ascii_case("md"))
-        {
+        } else if folder || !is_markdown(&path) {
             path.file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
@@ -170,11 +166,7 @@ impl Workspace {
             return false;
         }
         let edit = self.ui.tree_name.as_ref().unwrap();
-        let markdown = edit.creating
-            || edit
-                .row
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
+        let markdown = edit.creating || is_markdown(&edit.row);
         let filename = if !edit.folder && markdown && !name.to_lowercase().ends_with(".md") {
             format!("{name}.md")
         } else {

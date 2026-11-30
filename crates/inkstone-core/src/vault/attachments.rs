@@ -97,10 +97,7 @@ pub fn scan(vault: &Vault, drafts: &BTreeMap<PathBuf, String>) -> Result<Invento
     let mut unreadable = 0;
     let mut entries = vec![];
     for path in &files {
-        if path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-        {
+        if is_markdown(path) {
             let disk = match vault.read(path) {
                 Ok(text) => text,
                 Err(_) => {

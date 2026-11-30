@@ -311,12 +311,10 @@ impl Workspace {
                     if path.as_os_str().is_empty() {
                         return Some((saved_index, path.clone(), String::new()));
                     }
-                    if pdf_preview::is_pdf(path) && vault.file_path(path).is_err() {
+                    if is_pdf(path) && vault.file_path(path).is_err() {
                         return None;
                     }
-                    if pdf_preview::is_pdf(path)
-                        || image_preview::source(Some(&vault), path).is_some()
-                    {
+                    if is_pdf(path) || image_preview::source(Some(&vault), path).is_some() {
                         return Some((saved_index, path.clone(), String::new()));
                     }
                     vault

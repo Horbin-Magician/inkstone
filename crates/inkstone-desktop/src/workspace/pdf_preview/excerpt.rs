@@ -169,13 +169,9 @@ impl Workspace {
             .into_iter()
             .chain(self.views.last_note)
             .find_map(|id| {
-                self.tabs.iter().find(|t| {
-                    t.id == id
-                        && t.preview.is_none()
-                        && t.path
-                            .extension()
-                            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-                })
+                self.tabs
+                    .iter()
+                    .find(|t| t.id == id && t.preview.is_none() && is_markdown(&t.path))
             })
     }
 

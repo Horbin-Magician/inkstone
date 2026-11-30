@@ -739,10 +739,7 @@ impl Workspace {
     pub(super) fn file_type_indicator(&self, path: &std::path::Path) -> AnyElement {
         use inkstone_core::vault::attachments::{Kind, kind};
 
-        let (label, symbol) = if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-        {
+        let (label, symbol) = if is_markdown(path) {
             ("Markdown", "file-markdown")
         } else {
             match kind(path) {

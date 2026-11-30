@@ -13,7 +13,7 @@ pub use parsing::{
 pub(crate) use parsing::{task_box_marker, task_marker};
 
 mod cache;
-use crate::vault::{Vault, VaultError};
+use crate::vault::{Vault, VaultError, is_markdown};
 use std::{
     collections::{BTreeMap, HashMap},
     ops::Range,
@@ -101,10 +101,7 @@ impl Index {
             ..Default::default()
         };
         for path in &index.files {
-            if !path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-            {
+            if !is_markdown(path) {
                 continue;
             }
             match vault.read_indexed(path) {
@@ -141,7 +138,7 @@ impl Index {
         let paths: Vec<_> = index
             .files
             .iter()
-            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")))
+            .filter(|p| is_markdown(p))
             .cloned()
             .collect();
         index.refresh_paths(vault, paths)?;

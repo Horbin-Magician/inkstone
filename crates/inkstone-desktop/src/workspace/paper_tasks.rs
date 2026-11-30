@@ -10,7 +10,7 @@ struct Recognition {
 
 impl Workspace {
     pub(super) fn queue_new_papers(&mut self, files: &[PathBuf], cx: &mut Context<Self>) {
-        for path in files.iter().filter(|p| pdf_preview::is_pdf(p)) {
+        for path in files.iter().filter(|p| is_pdf(p)) {
             if self.index.files.binary_search(path).is_err() {
                 self.queue_paper(path, false, cx);
             }

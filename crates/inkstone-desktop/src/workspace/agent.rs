@@ -413,7 +413,7 @@ impl Workspace {
         }
         self.active
             .and_then(|index| self.tabs.get(index))
-            .filter(|tab| pdf_preview::is_pdf(&tab.path))
+            .filter(|tab| is_pdf(&tab.path))
             .map(|tab| tab.path.clone())
     }
     fn agent_snapshot(
@@ -800,7 +800,7 @@ impl Workspace {
         cx.notify();
     }
     fn agent_source(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
-        if pdf_preview::is_pdf(&source.path) && !source.parsed_pdf {
+        if is_pdf(&source.path) && !source.parsed_pdf {
             self.pending_jump = None;
             self.open_note(source.path, window, cx);
             return;

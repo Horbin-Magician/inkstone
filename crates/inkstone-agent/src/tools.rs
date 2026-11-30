@@ -3,7 +3,7 @@ use inkstone_core::{
     changes::{Change, ChangeSet},
     index::Index,
     properties::parsed_markdown,
-    vault::Vault,
+    vault::{Vault, is_markdown, is_pdf},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -44,10 +44,6 @@ fn relative(path: &Path) -> bool {
             !name.starts_with('.') && !name.contains(['\\', ':'])
         })
 }
-fn is_pdf(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-}
 fn is_excluded(path: &Path, excluded: &[PathBuf]) -> bool {
     let lower = PathBuf::from(path.to_string_lossy().to_lowercase());
     excluded
@@ -57,10 +53,7 @@ fn is_excluded(path: &Path, excluded: &[PathBuf]) -> bool {
 impl Scope {
     pub fn allows(&self, path: &Path, excluded: &[PathBuf]) -> bool {
         relative(path)
-            && (is_pdf(path)
-                || path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("md")))
+            && (is_pdf(path) || is_markdown(path))
             && !is_excluded(path, excluded)
             && match self {
                 Self::Notes(paths) => paths.iter().any(|p| p == path),

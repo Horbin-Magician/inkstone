@@ -77,7 +77,9 @@ use gpui_component::{
     tree::{TreeItem, TreeState},
 };
 use inkstone_core::index::{Index, Resolution, SearchHit};
-use inkstone_core::vault::{RecoveryEntry, RecoverySummary, Vault, VaultError};
+use inkstone_core::vault::{
+    RecoveryEntry, RecoverySummary, Vault, VaultError, is_markdown, is_pdf,
+};
 use notify::{RecursiveMode, Watcher};
 use std::sync::Arc;
 use std::{path::PathBuf, time::Duration};
@@ -258,10 +260,7 @@ impl Workspace {
                             ) {
                                 self.structure_changed = true;
                             }
-                            if path
-                                .extension()
-                                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-                            {
+                            if is_markdown(&path) {
                                 if let Some(relative) = self
                                     .vault
                                     .as_ref()

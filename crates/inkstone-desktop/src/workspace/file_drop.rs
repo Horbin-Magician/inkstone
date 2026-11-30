@@ -13,11 +13,7 @@ fn read_dropped_note(
     current: Option<&Vault>,
 ) -> Result<DroppedNote, String> {
     let source = std::fs::canonicalize(source).map_err(|e| e.to_string())?;
-    if !source.is_file()
-        || source
-            .extension()
-            .is_none_or(|ext| !ext.eq_ignore_ascii_case("md"))
-    {
+    if !source.is_file() || !is_markdown(&source) {
         return Err("阅读区域仅支持打开 Markdown 文件".into());
     }
     let (vault, path, current) = if let Some((vault, path)) = current.and_then(|vault| {

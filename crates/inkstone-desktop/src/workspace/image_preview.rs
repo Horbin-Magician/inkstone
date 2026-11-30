@@ -258,7 +258,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if pdf_preview::is_pdf(&path) || source(None, &path).is_some() {
+        if is_pdf(&path) || source(None, &path).is_some() {
             let path = self
                 .vault
                 .as_ref()

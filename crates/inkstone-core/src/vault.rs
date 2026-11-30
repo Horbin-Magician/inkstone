@@ -19,6 +19,16 @@ use std::{
 };
 pub use trash_metadata::{TrashMetadata, TrashRecord};
 
+pub fn is_markdown(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+}
+
+pub fn is_pdf(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+}
+
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 fn unique_id() -> String {
     format!(
@@ -687,9 +697,7 @@ impl Vault {
             || !relative
                 .components()
                 .all(|c| matches!(c, Component::Normal(_)))
-            || relative
-                .extension()
-                .is_none_or(|x| !x.eq_ignore_ascii_case("md"))
+            || !is_markdown(relative)
         {
             return Err(VaultError::InvalidPath);
         }
@@ -752,7 +760,7 @@ impl Vault {
         Ok(self
             .scan_files()?
             .into_iter()
-            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")))
+            .filter(|p| is_markdown(p))
             .collect())
     }
     /// One directory walk for both indexed files and visible folders.

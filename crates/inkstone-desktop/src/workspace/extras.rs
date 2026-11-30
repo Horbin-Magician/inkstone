@@ -265,8 +265,8 @@ impl Workspace {
         }
         // Renames may update links in any note. Trash only affects documents
         // at the target path, so unrelated drafts must not consume the action.
-        let parsed = (!folder && pdf_preview::is_pdf(&old))
-            .then(|| inkstone_core::properties::parsed_markdown(&old));
+        let parsed =
+            (!folder && is_pdf(&old)).then(|| inkstone_core::properties::parsed_markdown(&old));
         let needs_guard = |path: &std::path::Path| {
             new.is_some()
                 || path == old
@@ -312,10 +312,7 @@ impl Workspace {
                 let edits = index.relocation_edits(&from, to, folder, Some(&vault.root));
                 if folder {
                     vault.rename_folder(&from, to)?;
-                } else if from
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-                {
+                } else if is_markdown(&from) {
                     let baseline = vault.read(&from)?.ok_or(VaultError::InvalidPath)?;
                     vault.rename_note(&from, to, &baseline)?;
                 } else {
@@ -831,10 +828,7 @@ impl Workspace {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("请先打开笔记库。"))?;
         let mut attachment = None;
-        let text = if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-        {
+        let text = if is_markdown(&path) {
             if let Some(tab) = self
                 .tabs
                 .iter()
@@ -1108,7 +1102,7 @@ impl Workspace {
                     for path in results
                         .iter()
                         .filter_map(|r| r.as_ref().ok())
-                        .filter(|p| pdf_preview::is_pdf(p))
+                        .filter(|p| is_pdf(p))
                     {
                         this.queue_paper(path, false, cx);
                     }

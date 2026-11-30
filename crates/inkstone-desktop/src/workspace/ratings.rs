@@ -18,10 +18,7 @@ enum Saved {
 }
 
 fn write_rating(vault: &Vault, path: &Path, units: u8, migrate: bool) -> anyhow::Result<Saved> {
-    if path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-    {
+    if is_markdown(path) {
         let before = vault
             .read(path)?
             .ok_or_else(|| anyhow::anyhow!("找不到笔记。"))?;

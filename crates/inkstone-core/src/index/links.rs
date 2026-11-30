@@ -1,6 +1,7 @@
 //! Wiki/Markdown resolution, backlinks, and relocation reference updates.
 
 use super::{Index, Resolution, key};
+use crate::vault::{is_markdown, is_pdf};
 use std::{
     ops::Range,
     path::{Component, Path, PathBuf},
@@ -108,9 +109,7 @@ impl Index {
                             % 2
                             == 0
                 });
-                let note_target = destination
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("md"));
+                let note_target = is_markdown(&destination);
                 if crate::locations::requires_markdown_link(&path) {
                     let mut label = String::new();
                     for c in link.label.chars() {
@@ -156,10 +155,7 @@ impl Index {
                 let alias = raw[2..raw.len() - 2]
                     .split_once('|')
                     .map_or(String::new(), |(_, s)| format!("|{s}"));
-                let target = if destination
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-                {
+                let target = if is_markdown(&destination) {
                     &path[..path.len() - 3]
                 } else {
                     &path
@@ -283,10 +279,8 @@ impl Index {
         } else {
             resolved
         };
-        if Path::new(path.as_ref())
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-            && !matches!(&resolved, Resolution::Found(p) if p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")))
+        if is_pdf(Path::new(path.as_ref()))
+            && !matches!(&resolved, Resolution::Found(p) if is_pdf(p))
             && !matches!(&resolved, Resolution::Ambiguous(_))
         {
             return (Resolution::Invalid, heading);
@@ -308,10 +302,7 @@ impl Index {
         } else {
             from.parent().unwrap_or(Path::new("")).join(target)
         };
-        if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-        {
+        if is_pdf(&path) {
             let Some(pdf) = normalized(&path) else {
                 return Resolution::Invalid;
             };
@@ -328,10 +319,7 @@ impl Index {
             let matches: Vec<_> = candidates
                 .into_iter()
                 .flatten()
-                .filter(|p| {
-                    p.extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-                })
+                .filter(|p| is_pdf(p))
                 .cloned()
                 .collect();
             match matches.as_slice() {
@@ -340,10 +328,7 @@ impl Index {
                 _ => return Resolution::Ambiguous(matches),
             }
         }
-        if path
-            .extension()
-            .is_none_or(|e| !e.eq_ignore_ascii_case("md"))
-        {
+        if !is_markdown(&path) {
             let mut name = path.into_os_string();
             name.push(".md");
             path = PathBuf::from(name);
@@ -373,10 +358,7 @@ impl Index {
             .get(&stem)
             .into_iter()
             .flatten()
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-            })
+            .filter(|path| is_markdown(path))
             .cloned()
             .collect();
         match matches.len() {

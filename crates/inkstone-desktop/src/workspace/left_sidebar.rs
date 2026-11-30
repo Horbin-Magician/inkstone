@@ -126,10 +126,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-        {
+        if is_markdown(&path) {
             self.open_note(path, window, cx);
         } else if let Some(vault) = &self.vault {
             match vault.file_path(&path) {
@@ -155,11 +152,7 @@ impl Workspace {
         {
             return;
         }
-        if drag
-            .path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-        {
+        if is_markdown(&drag.path) {
             self.open_note_target(drag.path.clone(), None, true, window, cx);
         } else {
             self.open_tree_file(drag.path.clone(), window, cx);
@@ -449,10 +442,7 @@ impl Workspace {
                                     )
                                 })
                                 .when(!is_editing, |s| {
-                                    let label = if !folder
-                                        && path.extension().is_some_and(|extension| {
-                                            extension.eq_ignore_ascii_case("md")
-                                        }) {
+                                    let label = if !folder && is_markdown(&path) {
                                         path.file_stem().unwrap_or_default().to_string_lossy()
                                     } else {
                                         std::borrow::Cow::Borrowed(entry.item().label.as_ref())
@@ -473,9 +463,7 @@ impl Workspace {
                                         });
                                         if selected {
                                             if this.tabs.iter().any(|tab| tab.path == label_path)
-                                                || label_path.extension().is_none_or(|ext| {
-                                                    !ext.eq_ignore_ascii_case("md")
-                                                })
+                                                || !is_markdown(&label_path)
                                             {
                                                 this.begin_tree_name(
                                                     NameMode::Rename,
@@ -548,11 +536,8 @@ impl Workspace {
             }
 
             let path = PathBuf::from(entry.item().id.as_ref());
-            if path
-                .extension()
-                .is_none_or(|ext| !ext.eq_ignore_ascii_case("md"))
-            {
-                if pdf_preview::is_pdf(&path) {
+            if !is_markdown(&path) {
+                if is_pdf(&path) {
                     let pdf = path.clone();
                     let weak = menu_weak.clone();
                     menu = menu.item(PopupMenuItem::new("解析为 Markdown").on_click(

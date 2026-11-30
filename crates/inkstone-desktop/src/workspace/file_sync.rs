@@ -447,11 +447,8 @@ pub(super) fn refresh_created_index(
 ) -> Result<(Arc<Index>, Vec<PathBuf>), VaultError> {
     let tree = vault.scan_tree()?;
     let files = tree.files;
-    let notes: std::collections::BTreeSet<_> = files
-        .iter()
-        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")))
-        .cloned()
-        .collect();
+    let notes: std::collections::BTreeSet<_> =
+        files.iter().filter(|p| is_markdown(p)).cloned().collect();
     changed.retain(|p| notes.contains(p));
     changed.extend(
         notes

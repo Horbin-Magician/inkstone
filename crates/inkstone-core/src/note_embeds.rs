@@ -1,4 +1,5 @@
 //! Markdown image syntax targeting local Markdown notes.
+use crate::vault::is_markdown;
 use markdown_parser::mdast::Node;
 use std::{collections::BTreeMap, ops::Range, path::Path};
 
@@ -14,11 +15,7 @@ fn note_target(url: &str) -> bool {
     let Ok(path) = percent_encoding::percent_decode_str(path).decode_utf8() else {
         return false;
     };
-    !path.contains(':')
-        && !path.starts_with("//")
-        && Path::new(path.as_ref())
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+    !path.contains(':') && !path.starts_with("//") && is_markdown(Path::new(path.as_ref()))
 }
 
 pub(crate) fn scan(ast: &Node) -> Vec<MarkdownEmbed> {

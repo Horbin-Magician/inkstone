@@ -182,7 +182,7 @@ impl Workspace {
                 cx.notify();
             }
         });
-        let preview = if pdf_preview::is_pdf(&path) {
+        let preview = if is_pdf(&path) {
             let full = self
                 .vault
                 .as_ref()
@@ -233,11 +233,7 @@ impl Workspace {
                 TabPreview::Image(cx.new(|cx| image_preview::Preview::new(source, cx)))
             })
         };
-        if preview.is_none()
-            && path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-        {
+        if preview.is_none() && is_markdown(&path) {
             self.views.last_note = Some(id);
         }
         let attachment_properties = preview
@@ -315,11 +311,7 @@ impl Workspace {
             self.pending_navigation = None;
         }
         let id = self.tabs[index].id;
-        if self.tabs[index]
-            .path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-        {
+        if is_markdown(&self.tabs[index].path) {
             self.views.last_note = Some(id);
         }
         if self.tabs[index].preview.is_some() {

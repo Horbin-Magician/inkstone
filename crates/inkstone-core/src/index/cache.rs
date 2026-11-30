@@ -1,6 +1,6 @@
 //! Disposable startup cache. File contents remain the source of truth.
 use super::{Index, IndexedNote, ParsedNote};
-use crate::vault::{Vault, VaultError};
+use crate::vault::{Vault, VaultError, is_markdown};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -69,11 +69,7 @@ impl Index {
         crate::startup_trace::mark("file_scan_done");
         let mut hits = 0usize;
         let mut misses = 0usize;
-        for path in index
-            .files
-            .iter()
-            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")))
-        {
+        for path in index.files.iter().filter(|p| is_markdown(p)) {
             match vault.read_indexed(path) {
                 Ok(Some((text, times))) => {
                     // Check content, not just size/mtime: sync tools can preserve timestamps.
