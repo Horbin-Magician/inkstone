@@ -1,5 +1,12 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq)]
+enum PropertyEdit {
+    Autosave,
+    Finish,
+    Delete,
+}
+
 pub(super) enum PropertyTarget {
     Tab(usize),
     FolderFile {
@@ -492,6 +499,7 @@ impl Workspace {
             value
         };
         self.ui.property_baseline = Some((target, text));
+        self.ui.property_details = name.is_empty();
         self.ui.property_row = Some(name.to_owned());
         self.ui.right_mode = 4;
         self.ui.prefs.right_open = true;
@@ -652,6 +660,7 @@ impl Workspace {
             .property_value
             .update(cx, |s, cx| s.set_value(text, w, cx));
         self.ui.property_error.clear();
+        self.autosave_property(w, cx);
         cx.notify();
     }
     pub(super) fn save_property(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -660,7 +669,7 @@ impl Workspace {
         {
             return;
         }
-        self.apply_property(false, w, cx);
+        self.apply_property(PropertyEdit::Finish, w, cx);
     }
     pub(super) fn property_list_values(&self, cx: &Context<Self>) -> Result<Vec<String>, String> {
         let encoded = inkstone_core::properties::Kind::List
@@ -728,14 +737,23 @@ impl Workspace {
         }
     }
     pub(super) fn delete_property(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.apply_property(true, w, cx);
+        self.apply_property(PropertyEdit::Delete, w, cx);
     }
-    fn apply_property(&mut self, delete: bool, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn autosave_property(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.ui.property_key.read(cx).value().trim().is_empty()
+            || !self.property_target_is_current(cx)
+        {
+            return;
+        }
+        self.apply_property(PropertyEdit::Autosave, w, cx);
+    }
+
+    fn apply_property(&mut self, edit: PropertyEdit, w: &mut Window, cx: &mut Context<Self>) {
         let kind = self.effective_property_kind(cx);
-        let Some((target, text)) = self.ui.property_baseline.take() else {
+        let Some((mut target, text)) = self.ui.property_baseline.take() else {
             return;
         };
-        let result = if delete {
+        let result = if edit == PropertyEdit::Delete {
             self.ui
                 .property_original
                 .as_deref()
@@ -743,41 +761,61 @@ impl Workspace {
                 .and_then(|name| inkstone_core::properties::remove(&text, name))
         } else {
             let key = self.ui.property_key.read(cx).value();
-            kind.encode(&self.ui.property_value.read(cx).value())
-                .and_then(|value| {
-                    inkstone_core::properties::edit(
-                        &text,
-                        self.ui.property_original.as_deref(),
-                        &key,
-                        &value,
-                    )
-                })
+            let entry = self.ui.property_list_entry.read(cx).value();
+            let encoded =
+                if kind == inkstone_core::properties::Kind::List && !entry.trim().is_empty() {
+                    self.property_list_values(cx).map(|mut items| {
+                        items.push(entry.trim().to_owned());
+                        serde_json::to_string(&items).unwrap()
+                    })
+                } else {
+                    kind.encode(&self.ui.property_value.read(cx).value())
+                };
+            encoded.and_then(|value| {
+                inkstone_core::properties::edit(
+                    &text,
+                    self.ui.property_original.as_deref(),
+                    &key,
+                    &value,
+                )
+            })
         };
         let result = result.and_then(|updated| {
-            self.write_property(&target, &text, updated, w, cx)
-                .map_err(|error| error.to_string())
+            if updated != text {
+                self.write_property(&mut target, &text, updated.clone(), w, cx)
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(updated)
         });
         match result {
-            Ok(()) => {
-                if !delete {
-                    let key = self.ui.property_key.read(cx).value().to_lowercase();
-                    self.ui.prefs.property_types.insert(key, kind);
-                    self.persist_workspace(cx);
-                }
-                self.end_property_edit();
-                self.notifications.publish(
-                    if delete {
-                        "属性已删除。"
-                    } else {
-                        "属性已保存。"
+            Ok(updated) => {
+                if edit != PropertyEdit::Delete {
+                    let key = self.ui.property_key.read(cx).value().to_string();
+                    if self
+                        .ui
+                        .prefs
+                        .property_types
+                        .insert(key.to_lowercase(), kind)
+                        != Some(kind)
+                    {
+                        self.persist_workspace(cx);
                     }
-                    .into(),
-                );
+                    self.ui.property_original = Some(key.clone());
+                    self.ui.property_row = Some(key);
+                }
+                if edit != PropertyEdit::Autosave {
+                    self.end_property_edit();
+                } else {
+                    self.ui.property_baseline = Some((target, updated));
+                    self.ui.property_error.clear();
+                }
             }
             Err(error) => {
                 self.ui.property_baseline = Some((target, text));
-                self.ui.property_error = error.clone();
-                self.notifications.publish(error);
+                if edit != PropertyEdit::Autosave {
+                    self.notifications.publish(error.clone());
+                }
+                self.ui.property_error = error;
             }
         }
         cx.notify();
@@ -831,7 +869,7 @@ impl Workspace {
 
     fn write_property(
         &mut self,
-        target: &PropertyTarget,
+        target: &mut PropertyTarget,
         before: &str,
         updated: String,
         w: &mut Window,
@@ -853,7 +891,6 @@ impl Workspace {
                     );
                     editor.update(cx, |s, cx| {
                         s.replace_all(updated, w, cx);
-                        s.focus(w, cx);
                     });
                 } else {
                     let properties = tab
@@ -883,8 +920,9 @@ impl Workspace {
                     "文件操作进行中，请稍后重试。"
                 );
                 if let Some(properties) = attachment {
-                    let mut properties = properties.clone();
-                    properties.save(updated)?;
+                    let mut saved = properties.clone();
+                    saved.save(updated)?;
+                    *properties = saved;
                     for tab in self
                         .tabs
                         .iter_mut()

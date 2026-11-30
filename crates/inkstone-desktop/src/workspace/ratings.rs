@@ -151,7 +151,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn property_stars_support_half_steps_and_keyboard_before_saving(cx: &mut TestAppContext) {
+    fn property_stars_autosave_half_steps_and_keyboard_changes(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         cx.update(star_picker::init);
         let handle = cx.add_window(Workspace::new);
@@ -190,7 +190,7 @@ mod tests {
                             .read(cx)
                             .value()
                             .as_ref(),
-                        "正文"
+                        format!("---\nrating: {expected}\n---\n正文")
                     );
                 })
                 .unwrap();
@@ -206,8 +206,7 @@ mod tests {
                 .unwrap();
         }
         handle
-            .update(&mut visual, |w, window, cx| {
-                w.save_property(window, cx);
+            .update(&mut visual, |w, _, cx| {
                 assert!(
                     w.current_pane()
                         .unwrap()

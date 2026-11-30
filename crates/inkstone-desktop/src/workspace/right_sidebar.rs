@@ -2,7 +2,7 @@
 use super::ui::{icon, tool};
 use super::*;
 use crate::theme::MIN_UI_FONT_SIZE;
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
 use gpui_component::{Disableable, Selectable, button::*, list::ListItem};
 use inkstone_core::properties::RATING;
 use std::rc::Rc;
@@ -739,9 +739,13 @@ impl Workspace {
                                     .child("选择文件以查看属性"),
                             )
                         })
-                        .when(self.ui.property_row.as_deref() == Some(""), |s| {
-                            s.child(self.inline_property_editor(cx))
-                        })
+                        .when(
+                            self.ui
+                                .property_row
+                                .as_deref()
+                                .is_some_and(|key| !rows.clone().any(|(name, _)| name == key)),
+                            |s| s.child(self.inline_property_editor(cx)),
+                        )
                         .children(rows.enumerate().map(
                             |(i, (name, value))| {
                                 if self.ui.property_row.as_deref() == Some(name) {
@@ -781,7 +785,7 @@ impl Workspace {
                                             .join(", "),
                                         _ => value.clone(),
                                     };
-                                div()
+                                let row = div()
                                     .id(("property", i))
                                     .debug_selector(move || format!("property-row-{i}"))
                                     .flex()
@@ -823,15 +827,59 @@ impl Workspace {
                                             } else {
                                                 display
                                             }),
-                                    )
-                                    .when(can_edit_properties, |row| {
-                                        row.cursor_pointer()
-                                            .hover(move |s| s.bg(colors.hover))
-                                            .on_click(cx.listener(move |this, _, w, cx| {
-                                                this.edit_property(&name, &value, w, cx)
-                                            }))
-                                    })
-                                    .into_any_element()
+                                    );
+                                if !can_edit_properties {
+                                    return row.into_any_element();
+                                }
+                                {
+                                    let weak = cx.weak_entity();
+                                    let field = name.clone();
+                                    let initial = value.clone();
+                                    row.cursor_pointer()
+                                        .hover(move |s| s.bg(colors.hover))
+                                        .on_click(cx.listener(move |this, _, w, cx| {
+                                            this.edit_property(&name, &value, w, cx)
+                                        }))
+                                        .context_menu(move |mut menu, _, _| {
+                                            for (label, delete) in
+                                                [("编辑属性名和类型", false), ("删除属性", true)]
+                                            {
+                                                if delete && default_rating && field == RATING {
+                                                    continue;
+                                                }
+                                                let (weak, field, initial) =
+                                                    (weak.clone(), field.clone(), initial.clone());
+                                                menu =
+                                                    menu.item(PopupMenuItem::new(label).on_click(
+                                                        move |_, w, cx| {
+                                                            let _ = weak.update(cx, |this, cx| {
+                                                                this.edit_property(
+                                                                    &field, &initial, w, cx,
+                                                                );
+                                                                if this.ui.property_row.as_deref()
+                                                                    != Some(&field)
+                                                                {
+                                                                    return;
+                                                                }
+                                                                if delete {
+                                                                    this.delete_property(w, cx);
+                                                                } else {
+                                                                    this.ui.property_details = true;
+                                                                    this.ui
+                                                                        .property_key
+                                                                        .update(cx, |s, cx| {
+                                                                            s.focus(w, cx)
+                                                                        });
+                                                                    cx.notify();
+                                                                }
+                                                            });
+                                                        },
+                                                    ));
+                                            }
+                                            menu
+                                        })
+                                        .into_any_element()
+                                }
                             },
                         ))
                     }),

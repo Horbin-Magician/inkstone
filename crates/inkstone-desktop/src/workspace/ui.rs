@@ -171,6 +171,7 @@ pub(super) struct UiState {
     pub attachment_folder_input: Entity<InputState>,
     _location_subscriptions: Vec<Subscription>,
     pub property_row: Option<String>,
+    pub property_details: bool,
     pub property_focus: FocusHandle,
     pub property_kind: inkstone_core::properties::Kind,
     pub property_error: String,
@@ -369,9 +370,23 @@ impl UiState {
             &property_list_entry,
             window,
             |this, _, event: &InputEvent, w, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) && this.ui.property_row.is_some()
-                {
-                    this.add_property_list_item(w, cx);
+                if this.ui.property_row.is_some() {
+                    match event {
+                        InputEvent::Change
+                            if !this
+                                .ui
+                                .property_list_entry
+                                .update(cx, |s, cx| s.marked_text_range(w, cx).is_some()) =>
+                        {
+                            this.autosave_property(w, cx)
+                        }
+                        InputEvent::PressEnter { .. } => {
+                            if this.add_property_list_item(w, cx) {
+                                this.autosave_property(w, cx);
+                            }
+                        }
+                        _ => (),
+                    }
                 }
             },
         );
@@ -401,26 +416,28 @@ impl UiState {
                 )
             })
             .collect();
-        let property_subscriptions = [&property_key, &property_value]
-            .into_iter()
-            .map(|input| {
-                cx.subscribe_in(
-                    input,
-                    window,
-                    |this, _, event: &InputEvent, w, cx| match event {
-                        InputEvent::Change => {
-                            this.ui.property_error.clear();
-                            this.sync_property_dates(w, cx);
-                            cx.notify();
+        let property_subscriptions =
+            [&property_key, &property_value]
+                .into_iter()
+                .map(|input| {
+                    cx.subscribe_in(input, window, |this, input, event: &InputEvent, w, cx| {
+                        match event {
+                            InputEvent::Change => {
+                                this.ui.property_error.clear();
+                                this.sync_property_dates(w, cx);
+                                if !input.update(cx, |s, cx| s.marked_text_range(w, cx).is_some()) {
+                                    this.autosave_property(w, cx);
+                                }
+                                cx.notify();
+                            }
+                            InputEvent::PressEnter { .. } if this.ui.property_row.is_some() => {
+                                this.save_property(w, cx)
+                            }
+                            _ => (),
                         }
-                        InputEvent::PressEnter { .. } if this.ui.property_row.is_some() => {
-                            this.save_property(w, cx)
-                        }
-                        _ => (),
-                    },
-                )
-            })
-            .collect();
+                    })
+                })
+                .collect();
         let note_folder_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("笔记文件夹，如 收件箱"));
         let attachment_folder_input =
@@ -522,6 +539,7 @@ impl UiState {
             attachment_folder_input,
             _location_subscriptions: location_subscriptions,
             property_row: None,
+            property_details: false,
             property_focus: cx.focus_handle(),
             property_kind: Default::default(),
             property_error: String::new(),
