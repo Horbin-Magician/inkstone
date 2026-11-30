@@ -75,10 +75,44 @@ fn expanded_folder_list_opens_files_and_existing_tabs(cx: &mut TestAppContext) {
             );
         })
         .unwrap();
+    click("folder-file-0", &mut visual);
+    click("property-row-0", &mut visual);
+    handle
+        .update(&mut visual, |w, window, cx| {
+            assert!(w.ui.property_open);
+            w.ui.property_value
+                .update(cx, |s, cx| s.set_value("3.5", window, cx));
+            w.save_property(window, cx);
+            assert!(!w.ui.property_open, "{}", w.ui.property_error);
+            let file = root.path().join("folder/nested/image.png");
+            assert_eq!(
+                attachment_properties::AttachmentProperties::open(&file).text(),
+                Some("---\nrating: 3.5\n---\n")
+            );
+            assert_eq!(
+                std::fs::read_to_string(file).unwrap(),
+                "folder/nested/image.png"
+            );
+        })
+        .unwrap();
     click("tree-name-0", &mut visual);
     click("folder-file-1", &mut visual);
     visual.update(|window, cx| window.draw(cx).clear(cx));
     assert!(visual.debug_bounds("property-row-1").is_some()); // Status and default rating.
+    click("property-row-0", &mut visual);
+    handle
+        .update(&mut visual, |w, window, cx| {
+            assert!(w.ui.property_open);
+            assert_eq!(w.ui.property_key.read(cx).value().as_ref(), "status");
+            w.ui.property_value
+                .update(cx, |s, cx| s.set_value("完成", window, cx));
+            w.save_property(window, cx);
+            assert!(!w.ui.property_open, "{}", w.ui.property_error);
+            let text = std::fs::read_to_string(root.path().join("folder/note10.md")).unwrap();
+            assert!(text.contains("完成"));
+            assert!(w.showing_folder_list());
+        })
+        .unwrap();
     click("folder-file-0", &mut visual);
     handle
         .update(&mut visual, |w, _, _| {

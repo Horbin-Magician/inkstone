@@ -334,8 +334,12 @@ impl Workspace {
                 attachment.and_then(|a| a.source.as_ref().err()).cloned(),
             )
         };
-        let can_edit_properties =
-            !folder_list && property_error.is_none() && (pane.is_some() || attachment.is_some());
+        let can_edit_properties = property_error.is_none()
+            && if folder_list {
+                selected_file.is_some()
+            } else {
+                pane.is_some() || attachment.is_some()
+            };
         let tab_path = self
             .active
             .and_then(|i| self.tabs.get(i))

@@ -1,5 +1,14 @@
 use super::*;
 
+pub(super) enum PropertyTarget {
+    Tab(usize),
+    FolderFile {
+        path: PathBuf,
+        generation: u64,
+        attachment: Option<attachment_properties::AttachmentProperties>,
+    },
+}
+
 // macOS clipboard images may be TIFF, which our Markdown attachment renderer
 // does not recognize. Convert the payload, not just its filename, before saving.
 pub(super) fn normalize_clipboard_image(
@@ -436,24 +445,53 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.ensure_active_note(w, cx) {
-            return;
-        }
-        let Some(tab) = self.active.and_then(|i| self.tabs.get(i)) else {
-            return;
-        };
-        let text = if let Some(pane) = self.current_pane() {
-            pane.read(cx).editor.read(cx).value().to_string()
-        } else if let Some(text) = tab.attachment_properties.as_ref().and_then(|p| p.text()) {
-            text.to_owned()
+        let (target, text) = if self.showing_folder_list() {
+            let Some(path) = self.selected_folder_file(cx).map(ToOwned::to_owned) else {
+                return;
+            };
+            self.flush_document_views(w, cx);
+            match self.folder_property_source(path, cx) {
+                Ok(source) => source,
+                Err(error) => {
+                    self.notifications.publish(error.to_string());
+                    cx.notify();
+                    return;
+                }
+            }
         } else {
-            return;
+            if !self.ensure_active_note(w, cx) {
+                return;
+            }
+            let Some(tab) = self.active.and_then(|i| self.tabs.get(i)) else {
+                return;
+            };
+            let text = if let Some(pane) = self.current_pane() {
+                pane.read(cx).editor.read(cx).value().to_string()
+            } else if let Some(text) = tab.attachment_properties.as_ref().and_then(|p| p.text()) {
+                text.to_owned()
+            } else {
+                return;
+            };
+            (PropertyTarget::Tab(tab.id), text)
         };
-        let virtual_rating = name == inkstone_core::properties::RATING
-            && !inkstone_core::properties::parse(&text)
-                .iter()
-                .any(|p| p.name == name);
-        self.ui.property_baseline = Some((tab.id, text));
+        let properties = inkstone_core::properties::parse(&text);
+        let property = properties.iter().find(|p| p.name == name);
+        let virtual_rating = name == inkstone_core::properties::RATING && property.is_none();
+        let value = if matches!(target, PropertyTarget::FolderFile { .. }) {
+            match property {
+                Some(property) => property.value.as_str(),
+                None if name.is_empty() || virtual_rating => value,
+                None => {
+                    self.notifications
+                        .publish("属性已变更，请重新选择。".into());
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            value
+        };
+        self.ui.property_baseline = Some((target, text));
         self.ui.property_open = true;
         self.ui.property_error.clear();
         self.ui
@@ -671,66 +709,30 @@ impl Workspace {
     }
     fn apply_property(&mut self, delete: bool, w: &mut Window, cx: &mut Context<Self>) {
         let kind = self.effective_property_kind(cx);
-        let pane = self.current_pane();
-        let Some(tab) = self.active.and_then(|i| self.tabs.get_mut(i)) else {
+        let Some((target, text)) = self.ui.property_baseline.take() else {
             return;
         };
-        let Some((id, text)) = &self.ui.property_baseline else {
-            return;
-        };
-        let attachment_changed = tab
-            .attachment_properties
-            .as_ref()
-            .is_some_and(|p| p.text() != Some(text));
-        if tab.id != *id
-            || attachment_changed
-            || pane
-                .as_ref()
-                .is_some_and(|p| p.read(cx).editor.read(cx).value().as_ref() != text)
-        {
-            self.ui.property_error = if pane.is_some() {
-                "笔记已变更，请重新打开属性编辑。"
-            } else {
-                "附件属性已变更，请重新打开属性编辑。"
-            }
-            .into();
-            self.notifications.publish(self.ui.property_error.clone());
-            cx.notify();
-            return;
-        }
         let result = if delete {
             self.ui
                 .property_original
                 .as_deref()
                 .ok_or_else(|| "没有可删除的属性。".to_string())
-                .and_then(|name| inkstone_core::properties::remove(text, name))
+                .and_then(|name| inkstone_core::properties::remove(&text, name))
         } else {
             let key = self.ui.property_key.read(cx).value();
             kind.encode(&self.ui.property_value.read(cx).value())
                 .and_then(|value| {
                     inkstone_core::properties::edit(
-                        text,
+                        &text,
                         self.ui.property_original.as_deref(),
                         &key,
                         &value,
                     )
                 })
         };
-        let result = result.and_then(|text| {
-            if let Some(pane) = pane {
-                pane.read(cx).editor.clone().update(cx, |s, cx| {
-                    s.replace_all(text, w, cx);
-                    s.focus(w, cx);
-                });
-            } else {
-                tab.attachment_properties
-                    .as_mut()
-                    .ok_or("当前文件无法保存属性。")?
-                    .save(text)
-                    .map_err(|e| e.to_string())?;
-                self.folder_metadata = Default::default();
-            }
-            Ok(())
+        let result = result.and_then(|updated| {
+            self.write_property(&target, &text, updated, w, cx)
+                .map_err(|error| error.to_string())
         });
         match result {
             Ok(()) => {
@@ -753,11 +755,153 @@ impl Workspace {
                 );
             }
             Err(error) => {
+                self.ui.property_baseline = Some((target, text));
                 self.ui.property_error = error.clone();
                 self.notifications.publish(error);
             }
         }
         cx.notify();
+    }
+
+    fn folder_property_source(
+        &self,
+        path: PathBuf,
+        cx: &App,
+    ) -> anyhow::Result<(PropertyTarget, String)> {
+        let vault = self
+            .vault
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("请先打开笔记库。"))?;
+        let mut attachment = None;
+        let text = if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        {
+            if let Some(tab) = self
+                .tabs
+                .iter()
+                .find(|tab| tab.path == path && tab.preview.is_none())
+            {
+                tab.save.editor.read(cx).value().to_string()
+            } else {
+                vault
+                    .read(&path)?
+                    .ok_or_else(|| anyhow::anyhow!("找不到笔记。"))?
+            }
+        } else {
+            let properties =
+                attachment_properties::AttachmentProperties::open(&vault.file_path(&path)?);
+            let text = properties
+                .source
+                .clone()
+                .map_err(anyhow::Error::msg)?
+                .unwrap_or_default();
+            attachment = Some(properties);
+            text
+        };
+        Ok((
+            PropertyTarget::FolderFile {
+                path,
+                generation: self.generation,
+                attachment,
+            },
+            text,
+        ))
+    }
+
+    fn write_property(
+        &mut self,
+        target: &PropertyTarget,
+        before: &str,
+        updated: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        match target {
+            PropertyTarget::Tab(id) => {
+                let pane = self.current_pane();
+                let tab = self
+                    .active
+                    .and_then(|i| self.tabs.get_mut(i))
+                    .filter(|t| t.id == *id)
+                    .ok_or_else(|| anyhow::anyhow!("当前文件已变更，请重新打开属性编辑。"))?;
+                if let Some(pane) = pane {
+                    let editor = pane.read(cx).editor.clone();
+                    anyhow::ensure!(
+                        editor.read(cx).value().as_ref() == before,
+                        "笔记已变更，请重新打开属性编辑。"
+                    );
+                    editor.update(cx, |s, cx| {
+                        s.replace_all(updated, w, cx);
+                        s.focus(w, cx);
+                    });
+                } else {
+                    let properties = tab
+                        .attachment_properties
+                        .as_mut()
+                        .ok_or_else(|| anyhow::anyhow!("当前文件无法保存属性。"))?;
+                    anyhow::ensure!(
+                        properties.text() == Some(before),
+                        "附件属性已变更，请重新打开属性编辑。"
+                    );
+                    properties.save(updated)?;
+                    self.folder_metadata.invalidate_properties();
+                }
+            }
+            PropertyTarget::FolderFile {
+                path,
+                generation,
+                attachment,
+            } => {
+                anyhow::ensure!(
+                    self.generation == *generation
+                        && self.selected_folder_file(cx) == Some(path.as_path()),
+                    "当前文件已变更，请重新打开属性编辑。"
+                );
+                anyhow::ensure!(
+                    !self.loading && !self.file_writes.operation_active(),
+                    "文件操作进行中，请稍后重试。"
+                );
+                if let Some(properties) = attachment {
+                    let mut properties = properties.clone();
+                    properties.save(updated)?;
+                    for tab in self
+                        .tabs
+                        .iter_mut()
+                        .filter(|tab| tab.path == *path && tab.preview.is_some())
+                    {
+                        tab.attachment_properties = Some(properties.clone());
+                    }
+                    self.folder_metadata.invalidate_properties();
+                } else if let Some(tab) = self
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.path == *path && tab.preview.is_none())
+                {
+                    anyhow::ensure!(
+                        !self.has_pending_input(tab.id, w, cx)
+                            && !tab.save.persistence.has_conflict(),
+                        "请先完成输入并处理笔记冲突。"
+                    );
+                    let editor = tab.save.editor.clone();
+                    anyhow::ensure!(
+                        editor.read(cx).value().as_ref() == before,
+                        "笔记已变更，请重新打开属性编辑。"
+                    );
+                    editor.update(cx, |s, cx| s.replace_all(updated, w, cx));
+                    self.document_changed(editor, w, cx);
+                    self.save_pending(w, cx);
+                } else {
+                    let vault = self
+                        .vault
+                        .as_ref()
+                        .ok_or_else(|| anyhow::anyhow!("请先打开笔记库。"))?;
+                    vault.save(path, Some(before), &updated)?;
+                    self.note_indexed_change(path.clone(), updated, w, cx);
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn choose_attachments(&mut self, window: &mut Window, cx: &mut Context<Self>) {

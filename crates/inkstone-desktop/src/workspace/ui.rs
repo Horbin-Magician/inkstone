@@ -177,7 +177,7 @@ pub(super) struct UiState {
     pub property_dates: [Entity<DatePickerState>; 2],
     _property_date_subscriptions: Vec<Subscription>,
     pub property_original: Option<String>,
-    pub property_baseline: Option<(usize, String)>,
+    pub property_baseline: Option<(extras::PropertyTarget, String)>,
     pub property_key: Entity<InputState>,
     pub property_value: Entity<InputState>,
     pub property_list_entry: Entity<InputState>,
