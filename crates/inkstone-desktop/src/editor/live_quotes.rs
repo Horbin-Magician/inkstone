@@ -19,70 +19,56 @@ pub(super) fn overlay(
     rem_size: Pixels,
     light: bool,
 ) -> impl IntoElement {
-    canvas(
-        move |_, window, cx| {
-            let viewport = editor.read(cx).input_bounds();
-            let inset = inset(rem_size);
-            let borders: Vec<_> = lines
-                .iter()
-                .zip(indents)
-                .filter_map(|(range, indent)| {
-                    let state = editor.read(cx);
-                    let bounds = state.range_to_bounds(range)?;
-                    if !viewport.intersects(&bounds) {
-                        return None;
-                    }
-                    // Source spaces before a list quote already move the range.
-                    // Reading mode indents by list depth instead, so cancel only
-                    // that leading space. Nested `>` markers stay in place.
-                    let line = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
-                    let spaces = text[line..range.start]
-                        .bytes()
-                        .take_while(|b| matches!(b, b' ' | b'\t'))
-                        .count();
-                    let shift = if spaces == 0 {
-                        px(0.)
-                    } else {
-                        state
-                            .range_to_bounds(&(line + spaces..line + spaces))
-                            .zip(state.range_to_bounds(&(line..line)))
-                            .map(|(content, line)| content.left() - line.left())
-                            .unwrap_or(px(0.))
-                    };
-                    Some((range.start, bounds, indent - shift))
-                })
-                .collect();
-            let mut elements = Vec::new();
-            window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
-                for (offset, bounds, indent) in borders {
-                    let mut border = div()
-                        .id(("live-quote", offset))
-                        .debug_selector(move || format!("live-quote-{offset}"))
-                        .w(px(3.))
-                        .h(bounds.size.height)
-                        .bg(crate::theme::palette(light).border)
-                        .into_any_element();
-                    border.prepaint_as_root(
-                        bounds.origin - point(inset, px(0.)) + point(indent, px(0.)),
-                        size(px(3.), bounds.size.height).into(),
-                        window,
-                        cx,
-                    );
-                    elements.push(border);
+    live_overlay(editor, move |editor, viewport, window, cx| {
+        let inset = inset(rem_size);
+        let borders: Vec<_> = lines
+            .iter()
+            .zip(indents)
+            .filter_map(|(range, indent)| {
+                let state = editor.read(cx);
+                let bounds = state.range_to_bounds(range)?;
+                if !viewport.intersects(&bounds) {
+                    return None;
                 }
-            });
-            (elements, viewport)
-        },
-        |_, (mut elements, viewport), window, cx| {
-            window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
-                for element in &mut elements {
-                    element.paint(window, cx);
-                }
-            });
-        },
-    )
-    .absolute()
-    .inset_0()
+                // Source spaces before a list quote already move the range.
+                // Reading mode indents by list depth instead, so cancel only
+                // that leading space. Nested `>` markers stay in place.
+                let line = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+                let spaces = text[line..range.start]
+                    .bytes()
+                    .take_while(|b| matches!(b, b' ' | b'\t'))
+                    .count();
+                let shift = if spaces == 0 {
+                    px(0.)
+                } else {
+                    state
+                        .range_to_bounds(&(line + spaces..line + spaces))
+                        .zip(state.range_to_bounds(&(line..line)))
+                        .map(|(content, line)| content.left() - line.left())
+                        .unwrap_or(px(0.))
+                };
+                Some((range.start, bounds, indent - shift))
+            })
+            .collect();
+        let mut elements = Vec::new();
+        for (offset, bounds, indent) in borders {
+            let mut border = div()
+                .id(("live-quote", offset))
+                .debug_selector(move || format!("live-quote-{offset}"))
+                .w(px(3.))
+                .h(bounds.size.height)
+                .bg(crate::theme::palette(light).border)
+                .into_any_element();
+            border.prepaint_as_root(
+                bounds.origin - point(inset, px(0.)) + point(indent, px(0.)),
+                size(px(3.), bounds.size.height).into(),
+                window,
+                cx,
+            );
+            elements.push(border);
+        }
+        elements
+    })
 }
 
 #[cfg(test)]

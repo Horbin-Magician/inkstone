@@ -784,139 +784,115 @@ pub(super) fn overlay(
         strict: appearance.4,
         font_family: appearance.5,
     };
-    canvas(
-        move |_, window, cx| {
-            let viewport = editor.read(cx).input_bounds();
-            let content = editor.read(cx).text_bounds().unwrap_or(viewport);
-            // Input prepaint has published this frame's geometry. Clone only
-            // intersecting widgets here, rather than every document object in render.
-            let widgets: Vec<_> = pane
-                .upgrade()
-                .map(|pane| {
-                    pane.read(cx)
-                        .live_objects
-                        .iter()
-                        .filter(|widget| {
-                            editor
-                                .read(cx)
-                                .display_object_bounds(widget.source.start as u64)
-                                .is_some_and(|bounds| viewport.intersects(&bounds))
-                        })
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default();
-            let mut elements = vec![];
-            window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
-                for widget in &widgets {
-                    let Some(bounds) = editor
-                        .read(cx)
-                        .display_object_bounds(widget.source.start as u64)
-                    else {
-                        continue;
-                    };
-                    if !viewport.intersects(&bounds) {
-                        continue;
-                    }
-                    let available = (content.right() - bounds.left()).max(px(1.));
-                    let row_height = editor
-                        .read(cx)
-                        .range_to_bounds(&(widget.source.start..widget.source.start))
-                        .map_or(bounds.size.height, |row| row.size.height);
-                    let mut view = element(
-                        widget,
-                        pane.clone(),
-                        &appearance,
-                        row_height,
-                        available,
-                        window,
-                        cx,
-                    );
-                    let width = if widget.block {
-                        AvailableSpace::Definite(available)
-                    } else {
-                        AvailableSpace::MaxContent
-                    };
-                    let mut measured =
-                        view.layout_as_root(size(width, AvailableSpace::MinContent), window, cx);
-                    // Inline images keep their natural size when it fits. Give
-                    // oversized content a definite width so percentage image
-                    // limits resolve before measuring the reserved height.
-                    if !widget.block && measured.width > available {
-                        view = element(
-                            widget,
-                            pane.clone(),
-                            &appearance,
-                            row_height,
-                            available,
-                            window,
-                            cx,
-                        );
-                        measured = view.layout_as_root(
-                            size(
-                                AvailableSpace::Definite(available),
-                                AvailableSpace::MinContent,
-                            ),
-                            window,
-                            cx,
-                        );
-                    }
-                    let next_width = f32::from(if widget.block {
-                        available
-                    } else {
-                        measured.width.min(available)
+    live_overlay(editor, move |editor, viewport, window, cx| {
+        let content = editor.read(cx).text_bounds().unwrap_or(viewport);
+        // Input prepaint has published this frame's geometry. Clone only
+        // intersecting widgets here, rather than every document object in render.
+        let widgets: Vec<_> = pane
+            .upgrade()
+            .map(|pane| {
+                pane.read(cx)
+                    .live_objects
+                    .iter()
+                    .filter_map(|widget| {
+                        let bounds = editor
+                            .read(cx)
+                            .display_object_bounds(widget.source.start as u64)?;
+                        viewport
+                            .intersects(&bounds)
+                            .then(|| (widget.clone(), bounds))
                     })
-                    .clamp(1., 8192.);
-                    let next_height =
-                        f32::from(measured.height).clamp(appearance.font * 1.5, 8192.);
-                    if (next_width - widget.width).abs() > 0.5
-                        || (next_height - widget.height).abs() > 0.5
-                    {
-                        let weak = pane.clone();
-                        let range = widget.source.clone();
-                        let text = widget.document.markdown.clone();
-                        window.defer(cx, move |_, cx| {
-                            let _ = weak.update(cx, |pane, cx| {
-                                if pane.editor.read(cx).is_composing() {
-                                    return;
-                                }
-                                if let Some(current) = pane
-                                    .live_objects
-                                    .iter_mut()
-                                    .find(|w| w.source == range && w.document.markdown == text)
-                                {
-                                    if pane.pending_live_anchor.is_none()
-                                        && pane.editor.read(cx).scroll_offset().y < px(0.)
-                                    {
-                                        pane.pending_live_anchor =
-                                            pane.editor.read(cx).display_scroll_anchor();
-                                    }
-                                    current.width = next_width;
-                                    current.height = next_height;
-                                    pane.last_presentation = None;
-                                    cx.notify();
-                                }
-                            });
-                        });
-                    }
-                    // Already measured above: reusing that layout avoids a
-                    // second rich-document layout on every scroll frame.
-                    view.prepaint_at(bounds.origin, window, cx);
-                    elements.push(view);
-                }
-            });
-            (elements, viewport)
-        },
-        |_, (mut elements, viewport), window, cx| {
-            window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
-                for element in &mut elements {
-                    element.paint(window, cx);
-                }
-            });
-        },
-    )
-    .absolute()
-    .inset_0()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut elements = vec![];
+        for (widget, bounds) in &widgets {
+            let available = (content.right() - bounds.left()).max(px(1.));
+            let row_height = editor
+                .read(cx)
+                .range_to_bounds(&(widget.source.start..widget.source.start))
+                .map_or(bounds.size.height, |row| row.size.height);
+            let mut view = element(
+                widget,
+                pane.clone(),
+                &appearance,
+                row_height,
+                available,
+                window,
+                cx,
+            );
+            let width = if widget.block {
+                AvailableSpace::Definite(available)
+            } else {
+                AvailableSpace::MaxContent
+            };
+            let mut measured =
+                view.layout_as_root(size(width, AvailableSpace::MinContent), window, cx);
+            // Inline images keep their natural size when it fits. Give
+            // oversized content a definite width so percentage image
+            // limits resolve before measuring the reserved height.
+            if !widget.block && measured.width > available {
+                view = element(
+                    widget,
+                    pane.clone(),
+                    &appearance,
+                    row_height,
+                    available,
+                    window,
+                    cx,
+                );
+                measured = view.layout_as_root(
+                    size(
+                        AvailableSpace::Definite(available),
+                        AvailableSpace::MinContent,
+                    ),
+                    window,
+                    cx,
+                );
+            }
+            let next_width = f32::from(if widget.block {
+                available
+            } else {
+                measured.width.min(available)
+            })
+            .clamp(1., 8192.);
+            let next_height = f32::from(measured.height).clamp(appearance.font * 1.5, 8192.);
+            if (next_width - widget.width).abs() > 0.5 || (next_height - widget.height).abs() > 0.5
+            {
+                let weak = pane.clone();
+                let range = widget.source.clone();
+                let text = widget.document.markdown.clone();
+                window.defer(cx, move |_, cx| {
+                    let _ = weak.update(cx, |pane, cx| {
+                        if pane.editor.read(cx).is_composing() {
+                            return;
+                        }
+                        if let Some(current) = pane
+                            .live_objects
+                            .iter_mut()
+                            .find(|w| w.source == range && w.document.markdown == text)
+                        {
+                            if pane.pending_live_anchor.is_none()
+                                && pane.editor.read(cx).scroll_offset().y < px(0.)
+                            {
+                                pane.pending_live_anchor =
+                                    pane.editor.read(cx).display_scroll_anchor();
+                            }
+                            current.width = next_width;
+                            current.height = next_height;
+                            pane.last_presentation = None;
+                            cx.notify();
+                        }
+                    });
+                });
+            }
+            // Already measured above: reusing that layout avoids a
+            // second rich-document layout on every scroll frame.
+            view.prepaint_at(bounds.origin, window, cx);
+            elements.push(view);
+        }
+        elements
+    })
 }
 
 #[cfg(test)]

@@ -15,93 +15,79 @@ pub(super) fn overlay(
     font_size: f32,
     light: bool,
 ) -> impl IntoElement {
-    canvas(
-        move |_, window, cx| {
-            let viewport = editor.read(cx).input_bounds();
-            let mut elements = Vec::new();
-            window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
-                for task in &tasks {
-                    let Some(bounds) = editor.read(cx).range_to_bounds(&task.range) else {
-                        continue;
-                    };
-                    if !(viewport.intersects(&bounds)) {
-                        continue;
-                    }
-                    let target = task.target.clone();
-                    let checked = task.checked;
-                    let weak = pane.clone();
-                    let id = task.target.marker.start;
-                    let label = task
-                        .target
-                        .baseline
-                        .get(task.target.marker.end + 1..)
-                        .unwrap_or_default()
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .trim()
-                        .to_owned();
-                    let indicator = div()
-                        .size(px(font_size))
-                        .border_1()
-                        .rounded_full()
-                        .border_color(if checked {
-                            crate::theme::palette(light).accent
-                        } else {
-                            crate::theme::palette(light).muted
-                        })
-                        .when(checked, |view| {
-                            view.bg(crate::theme::palette(light).accent).child(
-                                svg()
-                                    .path("icons/check.svg")
-                                    .size(px(font_size - 2.))
-                                    .text_color(crate::theme::palette(light).background),
-                            )
-                        });
-                    let mut element = gpui_base::Checkbox::new(("live-task", id))
-                        .checked(checked)
-                        .accessibility_label(label)
-                        .tab_stop(false)
-                        .debug_selector(move || format!("live-task-{id}"))
-                        .size(px(font_size))
-                        .block_mouse_except_scroll()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_change(move |_, _, window, cx| {
-                            cx.stop_propagation();
-                            window.prevent_default();
-                            let _ = weak.update(cx, |pane, cx| {
-                                let mut target = target.clone();
-                                target.path = pane.current_path.clone();
-                                pane.toggle_task(target, !checked, window, cx)
-                            });
-                        })
-                        .child(indicator)
-                        .into_any_element();
-                    let origin = point(
-                        bounds.left() + px(task.inset),
-                        bounds.top() + (bounds.size.height - px(font_size)) / 2.,
-                    );
-                    element.prepaint_as_root(
-                        origin,
-                        size(px(font_size), px(font_size)).into(),
-                        window,
-                        cx,
-                    );
-                    elements.push(element);
-                }
-            });
-            (elements, viewport)
-        },
-        |_, (mut elements, viewport), window, cx| {
-            window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
-                for element in &mut elements {
-                    element.paint(window, cx);
-                }
-            });
-        },
-    )
-    .absolute()
-    .inset_0()
+    live_overlay(editor, move |editor, viewport, window, cx| {
+        let mut elements = Vec::new();
+        for task in &tasks {
+            let Some(bounds) = editor.read(cx).range_to_bounds(&task.range) else {
+                continue;
+            };
+            if !(viewport.intersects(&bounds)) {
+                continue;
+            }
+            let target = task.target.clone();
+            let checked = task.checked;
+            let weak = pane.clone();
+            let id = task.target.marker.start;
+            let label = task
+                .target
+                .baseline
+                .get(task.target.marker.end + 1..)
+                .unwrap_or_default()
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            let indicator = div()
+                .size(px(font_size))
+                .border_1()
+                .rounded_full()
+                .border_color(if checked {
+                    crate::theme::palette(light).accent
+                } else {
+                    crate::theme::palette(light).muted
+                })
+                .when(checked, |view| {
+                    view.bg(crate::theme::palette(light).accent).child(
+                        svg()
+                            .path("icons/check.svg")
+                            .size(px(font_size - 2.))
+                            .text_color(crate::theme::palette(light).background),
+                    )
+                });
+            let mut element = gpui_base::Checkbox::new(("live-task", id))
+                .checked(checked)
+                .accessibility_label(label)
+                .tab_stop(false)
+                .debug_selector(move || format!("live-task-{id}"))
+                .size(px(font_size))
+                .block_mouse_except_scroll()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_change(move |_, _, window, cx| {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    let _ = weak.update(cx, |pane, cx| {
+                        let mut target = target.clone();
+                        target.path = pane.current_path.clone();
+                        pane.toggle_task(target, !checked, window, cx)
+                    });
+                })
+                .child(indicator)
+                .into_any_element();
+            let origin = point(
+                bounds.left() + px(task.inset),
+                bounds.top() + (bounds.size.height - px(font_size)) / 2.,
+            );
+            element.prepaint_as_root(
+                origin,
+                size(px(font_size), px(font_size)).into(),
+                window,
+                cx,
+            );
+            elements.push(element);
+        }
+        elements
+    })
 }
 
 #[cfg(test)]

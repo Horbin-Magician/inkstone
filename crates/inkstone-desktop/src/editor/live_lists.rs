@@ -6,73 +6,59 @@ pub(super) fn overlay(
     font_size: f32,
     light: bool,
 ) -> impl IntoElement {
-    canvas(
-        move |_, window, cx| {
-            let viewport = editor.read(cx).input_bounds();
-            let revision = editor.read(cx).text_revision();
-            let mut elements = Vec::new();
-            window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
-                for range in &markers {
-                    let Some(bounds) = editor.read(cx).range_to_bounds(range) else {
-                        continue;
-                    };
-                    if !(bounds.bottom() > viewport.top()
-                        && bounds.top() < viewport.bottom()
-                        && bounds.right() > viewport.left())
-                    {
-                        continue;
-                    }
-                    let offset = range.start;
-                    let editor = editor.clone();
-                    let width = bounds.size.width;
-                    let mut element = div()
-                        .id(("live-list", offset))
-                        .debug_selector(move || format!("live-list-{offset}"))
-                        .w(width)
-                        .h(bounds.size.height)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .block_mouse_except_scroll()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            editor.update(cx, |state, cx| {
-                                if state.text_revision() != revision {
-                                    return;
-                                }
-                                state.set_selected_range(offset..offset + 1, cx);
-                                state.focus(window, cx);
-                            });
-                        })
-                        .child(
-                            div()
-                                .size(px(font_size * 0.25))
-                                .rounded_full()
-                                .bg(crate::theme::palette(light).foreground),
-                        )
-                        .into_any_element();
-                    element.prepaint_as_root(
-                        bounds.origin,
-                        size(width, bounds.size.height).into(),
-                        window,
-                        cx,
-                    );
-                    elements.push(element);
-                }
-            });
-            (elements, viewport)
-        },
-        |_, (mut elements, viewport), window, cx| {
-            window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
-                for element in &mut elements {
-                    element.paint(window, cx);
-                }
-            });
-        },
-    )
-    .absolute()
-    .inset_0()
+    live_overlay(editor, move |editor, viewport, window, cx| {
+        let revision = editor.read(cx).text_revision();
+        let mut elements = Vec::new();
+        for range in &markers {
+            let Some(bounds) = editor.read(cx).range_to_bounds(range) else {
+                continue;
+            };
+            if !(bounds.bottom() > viewport.top()
+                && bounds.top() < viewport.bottom()
+                && bounds.right() > viewport.left())
+            {
+                continue;
+            }
+            let offset = range.start;
+            let editor = editor.clone();
+            let width = bounds.size.width;
+            let mut element = div()
+                .id(("live-list", offset))
+                .debug_selector(move || format!("live-list-{offset}"))
+                .w(width)
+                .h(bounds.size.height)
+                .flex()
+                .items_center()
+                .justify_center()
+                .block_mouse_except_scroll()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    editor.update(cx, |state, cx| {
+                        if state.text_revision() != revision {
+                            return;
+                        }
+                        state.set_selected_range(offset..offset + 1, cx);
+                        state.focus(window, cx);
+                    });
+                })
+                .child(
+                    div()
+                        .size(px(font_size * 0.25))
+                        .rounded_full()
+                        .bg(crate::theme::palette(light).foreground),
+                )
+                .into_any_element();
+            element.prepaint_as_root(
+                bounds.origin,
+                size(width, bounds.size.height).into(),
+                window,
+                cx,
+            );
+            elements.push(element);
+        }
+        elements
+    })
 }
 
 #[cfg(test)]

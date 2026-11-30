@@ -124,51 +124,37 @@ pub(super) fn overlay(
     font: SharedString,
     light: bool,
 ) -> impl IntoElement {
-    canvas(
-        move |_, window, cx| {
-            let viewport = editor.read(cx).input_bounds();
-            let mut elements = Vec::new();
-            window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
-                for label in labels {
-                    let Some(bounds) = editor.read(cx).range_to_bounds(&label.anchor) else {
-                        continue;
-                    };
-                    if bounds.bottom() <= viewport.top() || bounds.top() >= viewport.bottom() {
-                        continue;
-                    }
-                    let offset = label.anchor.start;
-                    let mut element = div()
-                        .id(("heading-number", offset))
-                        .debug_selector(move || format!("heading-number-{offset}"))
-                        .w(label.width)
-                        .h(bounds.size.height)
-                        .flex()
-                        .items_center()
-                        .font_family(font.clone())
-                        .text_size(px(label.font_size))
-                        .font_weight(label.weight)
-                        .text_color(crate::theme::palette(light).foreground)
-                        .child(label.text)
-                        .into_any_element();
-                    element.prepaint_as_root(
-                        point(bounds.left() - label.width, bounds.top()),
-                        size(label.width, bounds.size.height).into(),
-                        window,
-                        cx,
-                    );
-                    elements.push(element);
-                }
-            });
-            (elements, viewport)
-        },
-        |_, (mut elements, viewport), window, cx| {
-            window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
-                for element in &mut elements {
-                    element.paint(window, cx);
-                }
-            });
-        },
-    )
-    .absolute()
-    .inset_0()
+    live_overlay(editor, move |editor, viewport, window, cx| {
+        let mut elements = Vec::new();
+        for label in labels {
+            let Some(bounds) = editor.read(cx).range_to_bounds(&label.anchor) else {
+                continue;
+            };
+            if bounds.bottom() <= viewport.top() || bounds.top() >= viewport.bottom() {
+                continue;
+            }
+            let offset = label.anchor.start;
+            let mut element = div()
+                .id(("heading-number", offset))
+                .debug_selector(move || format!("heading-number-{offset}"))
+                .w(label.width)
+                .h(bounds.size.height)
+                .flex()
+                .items_center()
+                .font_family(font.clone())
+                .text_size(px(label.font_size))
+                .font_weight(label.weight)
+                .text_color(crate::theme::palette(light).foreground)
+                .child(label.text)
+                .into_any_element();
+            element.prepaint_as_root(
+                point(bounds.left() - label.width, bounds.top()),
+                size(label.width, bounds.size.height).into(),
+                window,
+                cx,
+            );
+            elements.push(element);
+        }
+        elements
+    })
 }

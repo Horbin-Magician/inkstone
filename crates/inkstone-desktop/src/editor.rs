@@ -29,6 +29,32 @@ mod live_quotes;
 mod live_rules;
 mod live_tasks;
 
+fn live_overlay(
+    editor: Entity<EditorState>,
+    prepaint: impl FnOnce(Entity<EditorState>, Bounds<Pixels>, &mut Window, &mut App) -> Vec<AnyElement>
+    + 'static,
+) -> impl IntoElement {
+    canvas(
+        move |_, window, cx| {
+            let viewport = editor.read(cx).input_bounds();
+            let elements = window
+                .with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
+                    prepaint(editor, viewport, window, cx)
+                });
+            (elements, viewport)
+        },
+        |_, (mut elements, viewport), window, cx| {
+            window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
+                for element in &mut elements {
+                    element.paint(window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 pub enum EditorEvent {
     PreviewDiagram(crate::native_graphics::Prepared),
     PreviewImage(inkstone_core::rendering::Reference),
