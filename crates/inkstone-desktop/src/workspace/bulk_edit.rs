@@ -34,6 +34,16 @@ impl Review {
         }
     }
 }
+fn bulk_diff_preview(before: &str, after: &str) -> String {
+    recovery::diff_preview(
+        before,
+        after,
+        ("修改前", "修改后"),
+        2,
+        "实际修改仍使用完整正文",
+    )
+}
+
 impl Workspace {
     pub(super) fn open_bulk_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.vault.is_none() {
@@ -176,17 +186,7 @@ impl Workspace {
         let request = self.ui.recovery_refresh;
         let task = cx.background_executor().spawn(async move {
             let edit = &plan.edits[index];
-            let diff = similar::TextDiff::configure()
-                .timeout(Duration::from_millis(100))
-                .diff_lines(&edit.before, &edit.after);
-            recovery::preview_text(
-                &diff
-                    .unified_diff()
-                    .context_radius(2)
-                    .header("修改前", "修改后")
-                    .to_string(),
-            )
-            .replace("恢复副本仍包含完整正文", "实际修改仍使用完整正文")
+            bulk_diff_preview(&edit.before, &edit.after)
         });
         cx.spawn_in(window, async move |this, cx| {
             let text = task.await;
@@ -352,6 +352,16 @@ impl Workspace {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+    #[test]
+    fn bulk_diff_preserves_note_text_matching_the_truncation_notice() {
+        let phrase = "恢复副本仍包含完整正文";
+        assert!(bulk_diff_preview("", phrase).contains(&format!("+{phrase}")));
+        let long = format!("{phrase}{}", "文".repeat(50_000));
+        let preview = bulk_diff_preview("", &long);
+        assert!(preview.contains(&format!("+{phrase}")));
+        assert!(preview.ends_with("实际修改仍使用完整正文。"));
+    }
+
     #[gpui::test]
     fn refreshing_bulk_preview_clears_obsolete_diff_when_no_matches_remain(
         cx: &mut TestAppContext,

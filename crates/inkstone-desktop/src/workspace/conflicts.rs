@@ -68,15 +68,12 @@ impl Workspace {
             let preview = if disk.as_deref() == Some(local.as_ref()) {
                 "本地正文与磁盘内容一致。".into()
             } else {
-                let diff = similar::TextDiff::configure()
-                    .timeout(Duration::from_millis(100))
-                    .diff_lines(disk.as_deref().unwrap_or(""), &local);
-                recovery::preview_text(
-                    &diff
-                        .unified_diff()
-                        .context_radius(3)
-                        .header("磁盘版本", "本地编辑")
-                        .to_string(),
+                recovery::diff_preview(
+                    disk.as_deref().unwrap_or(""),
+                    &local,
+                    ("磁盘版本", "本地编辑"),
+                    3,
+                    recovery::RECOVERY_TRUNCATION,
                 )
             };
             Ok::<_, VaultError>((disk, preview))

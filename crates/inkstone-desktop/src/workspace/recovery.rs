@@ -30,7 +30,26 @@ pub(super) struct Browser {
     confirm_discard: bool,
 }
 
-pub(super) fn preview_text(text: &str) -> String {
+pub(super) const RECOVERY_TRUNCATION: &str = "恢复副本仍包含完整正文";
+
+pub(super) fn diff_preview(
+    before: &str,
+    after: &str,
+    headers: (&str, &str),
+    context: usize,
+    truncation: &str,
+) -> String {
+    let diff = similar::TextDiff::configure()
+        .timeout(Duration::from_millis(100))
+        .diff_lines(before, after)
+        .unified_diff()
+        .context_radius(context)
+        .header(headers.0, headers.1)
+        .to_string();
+    preview_text(&diff, truncation)
+}
+
+fn preview_text(text: &str, truncation: &str) -> String {
     const LIMIT: usize = 128 * 1024;
     if text.len() <= LIMIT {
         return text.into();
@@ -39,7 +58,7 @@ pub(super) fn preview_text(text: &str) -> String {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}\n\n……预览已截断，恢复副本仍包含完整正文。", &text[..end])
+    format!("{}\n\n……预览已截断，{truncation}。", &text[..end])
 }
 
 pub(super) fn trash_details(metadata: Option<&inkstone_core::vault::TrashMetadata>) -> String {
@@ -493,29 +512,14 @@ impl Workspace {
                     }
                     .to_string();
                 }
-                let diff = similar::TextDiff::configure()
-                    .timeout(Duration::from_millis(100))
-                    .diff_lines(text.as_str(), current.as_ref());
-                preview_text(
-                    &diff
-                        .unified_diff()
-                        .context_radius(3)
-                        .header(
-                            if draft_review {
-                                "所选草稿"
-                            } else {
-                                "所选历史版本"
-                            },
-                            if draft_review {
-                                "打开比较时的磁盘正文"
-                            } else {
-                                "打开历史时的当前正文"
-                            },
-                        )
-                        .to_string(),
-                )
+                let headers = if draft_review {
+                    ("所选草稿", "打开比较时的磁盘正文")
+                } else {
+                    ("所选历史版本", "打开历史时的当前正文")
+                };
+                diff_preview(text, &current, headers, 3, RECOVERY_TRUNCATION)
             } else {
-                preview_text(text)
+                preview_text(text, RECOVERY_TRUNCATION)
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -750,12 +754,12 @@ mod tests {
     #[test]
     fn preview_limit_preserves_unicode_boundaries() {
         let text = "中文😀".repeat(20_000);
-        let preview = preview_text(&text);
+        let preview = preview_text(&text, RECOVERY_TRUNCATION);
         let shown = preview.split("\n\n……").next().unwrap();
         assert!(text.starts_with(shown));
         assert!(shown.len() <= 128 * 1024);
         assert!(preview.contains("恢复副本仍包含完整正文"));
-        assert_eq!(preview_text("a\r\n😀"), "a\r\n😀");
+        assert_eq!(preview_text("a\r\n😀", RECOVERY_TRUNCATION), "a\r\n😀");
     }
 
     #[gpui::test]
