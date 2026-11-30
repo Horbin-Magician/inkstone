@@ -5,7 +5,7 @@ use gpui_component::{
     menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
     table::{Column, DataTable, TableDelegate, TableEvent, TableState},
 };
-use inkstone_core::preferences::FILE_RATING_COLUMN;
+use inkstone_core::properties::{RATING, rating_units};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -120,19 +120,12 @@ impl Metadata {
     }
 }
 
-const BUILTIN_COLUMNS: [&str; 6] = [
-    "",
-    "title",
-    "authors",
-    "year",
-    "publication",
-    FILE_RATING_COLUMN,
-];
+const BUILTIN_COLUMNS: [&str; 6] = ["", "title", "authors", "year", "publication", RATING];
 
 fn label(key: &str) -> &str {
     match key {
         "" => "文件名",
-        FILE_RATING_COLUMN => "评级",
+        RATING => "评级",
         "title" => "论文标题",
         "authors" => "作者",
         "year" => "发表年份",
@@ -143,7 +136,7 @@ fn label(key: &str) -> &str {
 
 fn column_sizes(key: &str) -> (f32, f32) {
     match key {
-        "year" | FILE_RATING_COLUMN => (80., 88.),
+        "year" | RATING => (80., 88.),
         "title" | "" => (128., 220.),
         _ => (96., 160.),
     }
@@ -173,7 +166,7 @@ struct FolderTable {
 }
 
 impl FolderTable {
-    fn rating_cell(&self, row: usize, cx: &App) -> AnyElement {
+    fn rating_cell(&self, row: usize, cx: &mut App) -> AnyElement {
         let Some(workspace) = self.workspace.upgrade() else {
             return gpui::Empty.into_any_element();
         };
@@ -181,7 +174,27 @@ impl FolderTable {
         let Some(path) = self.files(state).get(row).cloned() else {
             return gpui::Empty.into_any_element();
         };
-        let rating = state.ui.prefs.file_ratings.get(&path).copied().unwrap_or(0);
+        let rating = if let Some(pane) = state
+            .tabs
+            .iter()
+            .find(|tab| tab.path == path && tab.preview.is_none())
+            .map(|tab| tab.pane.clone())
+        {
+            pane.update(cx, |pane, cx| {
+                pane.properties(cx)
+                    .iter()
+                    .find(|p| p.name == RATING)
+                    .and_then(|p| rating_units(&p.value))
+            })
+        } else {
+            state
+                .folder_metadata
+                .rows
+                .get(&path)
+                .and_then(|row| row.cells.get(RATING))
+                .and_then(|value| rating_units(value))
+        }
+        .unwrap_or(0);
         let weak = self.workspace.clone();
         let stars = |units: u8| format!("{} 星", f32::from(units) / 2.);
         let button = Button::new(SharedString::from(format!(
@@ -198,14 +211,13 @@ impl FolderTable {
                 menu = menu.item(
                     PopupMenuItem::new(stars(units))
                         .checked(units == rating)
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |workspace, cx| {
-                                if units == 0 {
-                                    workspace.ui.prefs.file_ratings.remove(&path);
-                                } else {
-                                    workspace.ui.prefs.file_ratings.insert(path.clone(), units);
+                                if let Err(error) =
+                                    workspace.set_file_rating(&path, units, window, cx)
+                                {
+                                    workspace.notifications.publish(error.to_string());
                                 }
-                                workspace.persist_workspace(cx);
                                 cx.notify();
                             });
                         }),
@@ -381,7 +393,7 @@ impl TableDelegate for FolderTable {
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         let key = &self.columns[col];
-        if key == FILE_RATING_COLUMN {
+        if key == RATING {
             return self.rating_cell(row, cx);
         }
         let value = self.workspace.upgrade().and_then(|w| {
@@ -570,13 +582,8 @@ mod tests {
                 let vault = Vault::open(root.path(), app_dir().join("recovery")).unwrap();
                 w.index = Arc::new(Index::build(&vault).unwrap());
                 w.vault = Some(vault);
-                assert!(
-                    w.ui.prefs
-                        .folder_columns
-                        .iter()
-                        .any(|key| key == FILE_RATING_COLUMN)
-                );
-                w.ui.prefs.folder_columns = vec![String::new(), FILE_RATING_COLUMN.into()];
+                assert!(w.ui.prefs.folder_columns.iter().any(|key| key == RATING));
+                w.ui.prefs.folder_columns = vec![String::new(), RATING.into()];
                 w.ui.folder_files = Some(Default::default());
                 w.sync_index_ui(cx);
             })
@@ -593,23 +600,28 @@ mod tests {
                 Modifiers::default(),
             );
         };
-        let saved = || {
-            inkstone_core::preferences::Preferences::load(
-                &root.path().join(".inkstone-workspace.json"),
-            )
-            .file_ratings
-        };
         for (cell, item, pdf_rating) in [
             ("rating-cell-0", "popup-menu-item-Integer(7)", None),
-            ("rating-cell-1", "popup-menu-item-Integer(10)", Some(10)),
-            ("rating-cell-1", "popup-menu-item-Integer(0)", None),
+            ("rating-cell-1", "popup-menu-item-Integer(10)", Some("5")),
+            ("rating-cell-1", "popup-menu-item-Integer(0)", Some("0")),
         ] {
             click(cell, &mut visual);
             click(item, &mut visual);
             visual.run_until_parked();
-            let ratings = saved();
-            assert_eq!(ratings.get(Path::new("a.md")), Some(&7));
-            assert_eq!(ratings.get(Path::new("b.pdf")).copied(), pdf_rating);
+            assert_eq!(
+                fs::read_to_string(root.path().join("a.md")).unwrap(),
+                "---\nrating: 3.5\n---\n正文"
+            );
+            let attachment =
+                attachment_properties::AttachmentProperties::open(&root.path().join("b.pdf"));
+            let properties = inkstone_core::properties::parse(attachment.text().unwrap());
+            assert_eq!(
+                properties
+                    .iter()
+                    .find(|p| p.name == RATING)
+                    .map(|p| p.value.as_str()),
+                pdf_rating
+            );
         }
     }
 
@@ -636,9 +648,7 @@ mod tests {
                 w.index = Arc::new(Index::build(&vault).unwrap());
                 w.vault = Some(vault);
                 w.ui.folder_files = Some(Default::default());
-                w.ui.prefs
-                    .folder_columns
-                    .retain(|key| key != FILE_RATING_COLUMN);
+                w.ui.prefs.folder_columns.retain(|key| key != RATING);
                 w.ui.prefs.folder_columns.push("123".into());
                 w.sync_index_ui(cx);
             })

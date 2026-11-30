@@ -578,7 +578,7 @@ impl Workspace {
         use inkstone_core::properties::Kind;
         let reserved = matches!(
             self.ui.property_key.read(cx).value().as_ref(),
-            "aliases" | "cssclasses"
+            "aliases" | "cssclasses" | inkstone_core::properties::RATING
         );
         let kind = self.effective_property_kind(cx);
         let weak = cx.entity().downgrade();

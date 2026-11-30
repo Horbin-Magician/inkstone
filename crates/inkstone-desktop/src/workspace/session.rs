@@ -290,15 +290,16 @@ impl Workspace {
                 .watch(&vault.root, RecursiveMode::Recursive)
                 .map_err(|e| VaultError::Io(std::io::Error::other(e)))?;
             inkstone_core::startup_trace::mark("watcher_ready");
+            let (mut prefs, mut preference_warning) =
+                inkstone_core::preferences::Preferences::load_with_warning(
+                    &vault.root.join(".inkstone-workspace.json"),
+                );
+            ratings::migrate(&vault, &mut prefs, &mut preference_warning);
             let cache_path = Index::cache_path(&vault, &app_dir().join("index-cache"));
             let (index, folders) = Index::load_cached(&vault, &cache_path)?;
             inkstone_core::startup_trace::mark("index_ready");
             let files = index.note_paths();
             inkstone_core::startup_trace::mark("folders_ready");
-            let (prefs, preference_warning) =
-                inkstone_core::preferences::Preferences::load_with_warning(
-                    &vault.root.join(".inkstone-workspace.json"),
-                );
             let cloud_secret = crate::workspace::webdav_secret::load(&prefs.webdav, &vault.root)
                 .map_err(|error| error.to_string());
             inkstone_core::startup_trace::mark("preferences_read");

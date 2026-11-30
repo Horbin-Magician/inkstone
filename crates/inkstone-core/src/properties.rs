@@ -1,6 +1,14 @@
 //! Small, source-preserving frontmatter editor. Unknown YAML stays verbatim.
 use std::ops::Range;
 
+pub const RATING: &str = "rating";
+
+/// Convert a numeric property to the eleven supported star selections.
+pub fn rating_units(value: &str) -> Option<u8> {
+    let units = value.trim().parse::<f64>().ok()? * 2.;
+    ((0.0..=10.0).contains(&units) && units.fract() == 0.).then_some(units as u8)
+}
+
 /// Adjacent metadata for a binary attachment, including trash payloads.
 pub fn sidecar(file: &std::path::Path) -> std::path::PathBuf {
     adjacent(file, ".properties.yaml")
@@ -231,7 +239,10 @@ pub fn set(source: &str, key: &str, value: &str) -> Result<String, String> {
     {
         return Err("属性名只能包含文字、数字、下划线或连字符".into());
     }
-    let value = if key == "aliases" {
+    let value = if key == RATING {
+        let units = rating_units(value).ok_or("评级必须为 0 到 5 星，支持半星。")?;
+        (f32::from(units) / 2.).to_string()
+    } else if key == "aliases" {
         encode_list(value)?
     } else {
         match serde_json::from_str::<serde_json::Value>(value) {

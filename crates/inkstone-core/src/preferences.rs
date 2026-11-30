@@ -169,7 +169,8 @@ pub struct Preferences {
     pub folder_columns: Vec<String>,
     /// Relative shares of space above the minimum width, including hidden columns.
     pub folder_column_weights: std::collections::BTreeMap<String, f32>,
-    /// Nonzero file ratings in half-star units, keyed by vault-relative path.
+    /// Legacy half-star scores awaiting migration into file properties.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub file_ratings: std::collections::BTreeMap<PathBuf, u8>,
     pub sort_descending: bool,
     pub sort_by: crate::file_order::SortBy,
@@ -248,7 +249,7 @@ impl Default for Preferences {
                 "authors",
                 "year",
                 "publication",
-                FILE_RATING_COLUMN,
+                crate::properties::RATING,
             ]
             .map(str::to_owned)
             .to_vec(),
@@ -273,8 +274,6 @@ impl Default for Preferences {
         }
     }
 }
-/// Internal column key, separate from user-defined frontmatter properties.
-pub const FILE_RATING_COLUMN: &str = "\0rating";
 
 impl Preferences {
     pub fn load(path: &Path) -> Self {
@@ -301,6 +300,21 @@ impl Preferences {
             None
         };
         let (mut value, legacy_theme) = main.or(backup).unwrap_or_default();
+        if value.folder_columns.iter().any(|key| key == "\0rating") {
+            value
+                .folder_columns
+                .retain(|key| key != crate::properties::RATING);
+            for key in &mut value.folder_columns {
+                if key == "\0rating" {
+                    *key = crate::properties::RATING.to_owned();
+                }
+            }
+        }
+        if let Some(weight) = value.folder_column_weights.remove("\0rating") {
+            value
+                .folder_column_weights
+                .insert(crate::properties::RATING.into(), weight);
+        }
         if legacy_theme {
             value.theme = if value.light {
                 ThemeMode::Light

@@ -449,13 +449,19 @@ impl Workspace {
         } else {
             return;
         };
+        let virtual_rating = name == inkstone_core::properties::RATING
+            && !inkstone_core::properties::parse(&text)
+                .iter()
+                .any(|p| p.name == name);
         self.ui.property_baseline = Some((tab.id, text));
         self.ui.property_open = true;
         self.ui.property_error.clear();
         self.ui
             .property_list_entry
             .update(cx, |s, cx| s.set_value("", w, cx));
-        self.ui.property_kind = if matches!(name, "aliases" | "cssclasses") {
+        self.ui.property_kind = if name == inkstone_core::properties::RATING {
+            inkstone_core::properties::Kind::Number
+        } else if matches!(name, "aliases" | "cssclasses") {
             inkstone_core::properties::Kind::List
         } else {
             self.ui
@@ -465,7 +471,7 @@ impl Workspace {
                 .copied()
                 .unwrap_or_else(|| inkstone_core::properties::Kind::infer(value))
         };
-        self.ui.property_original = (!name.is_empty()).then(|| name.to_owned());
+        self.ui.property_original = (!name.is_empty() && !virtual_rating).then(|| name.to_owned());
         let display = self.ui.property_kind.editor_value(value);
         self.ui
             .property_key
@@ -491,13 +497,10 @@ impl Workspace {
         &self,
         cx: &Context<Self>,
     ) -> inkstone_core::properties::Kind {
-        if matches!(
-            self.ui.property_key.read(cx).value().as_ref(),
-            "aliases" | "cssclasses"
-        ) {
-            inkstone_core::properties::Kind::List
-        } else {
-            self.ui.property_kind
+        match self.ui.property_key.read(cx).value().as_ref() {
+            "aliases" | "cssclasses" => inkstone_core::properties::Kind::List,
+            inkstone_core::properties::RATING => inkstone_core::properties::Kind::Number,
+            _ => self.ui.property_kind,
         }
     }
     pub(super) fn change_property_kind(
@@ -667,6 +670,7 @@ impl Workspace {
         self.apply_property(true, w, cx);
     }
     fn apply_property(&mut self, delete: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let kind = self.effective_property_kind(cx);
         let pane = self.current_pane();
         let Some(tab) = self.active.and_then(|i| self.tabs.get_mut(i)) else {
             return;
@@ -702,11 +706,6 @@ impl Workspace {
                 .and_then(|name| inkstone_core::properties::remove(text, name))
         } else {
             let key = self.ui.property_key.read(cx).value();
-            let kind = if matches!(key.as_ref(), "aliases" | "cssclasses") {
-                inkstone_core::properties::Kind::List
-            } else {
-                self.ui.property_kind
-            };
             kind.encode(&self.ui.property_value.read(cx).value())
                 .and_then(|value| {
                     inkstone_core::properties::edit(
@@ -737,11 +736,6 @@ impl Workspace {
             Ok(()) => {
                 if !delete {
                     let key = self.ui.property_key.read(cx).value().to_lowercase();
-                    let kind = if matches!(key.as_str(), "aliases" | "cssclasses") {
-                        inkstone_core::properties::Kind::List
-                    } else {
-                        self.ui.property_kind
-                    };
                     self.ui.prefs.property_types.insert(key, kind);
                     self.persist_workspace(cx);
                 }

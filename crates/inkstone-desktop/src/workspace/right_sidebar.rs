@@ -4,6 +4,7 @@ use super::*;
 use crate::theme::MIN_UI_FONT_SIZE;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{Disableable, Selectable, button::*, list::ListItem};
+use inkstone_core::properties::RATING;
 use std::rc::Rc;
 
 type OutlineKey = Rc<(PathBuf, Vec<inkstone_core::index::Heading>)>;
@@ -664,6 +665,13 @@ impl Workspace {
                         let no_file = selected_file.is_none()
                             && !can_edit_properties
                             && property_error.is_none();
+                        let default_rating = !no_file
+                            && property_error.is_none()
+                            && !properties.iter().any(|p| p.name == RATING);
+                        let rows = properties
+                            .iter()
+                            .map(|p| (p.name.as_str(), p.value.as_str()))
+                            .chain(default_rating.then_some((RATING, "0")));
                         s.child(
                             div()
                                 .flex()
@@ -718,94 +726,103 @@ impl Workspace {
                                 .as_ref()
                                 .map(|error| div().text_color(colors.danger).child(error.clone())),
                         )
-                        .when(property_error.is_none() && properties.is_empty(), |s| {
+                        .when(no_file, |s| {
                             s.child(
                                 div()
                                     .py_2()
                                     .text_size(px(MIN_UI_FONT_SIZE))
                                     .text_color(colors.muted)
-                                    .child(if no_file {
-                                        "选择文件以查看属性"
-                                    } else {
-                                        "暂无文件属性"
-                                    }),
+                                    .child("选择文件以查看属性"),
                             )
                         })
-                        .children(properties.iter().enumerate().map(|(i, p)| {
-                            let name = p.name.clone();
-                            let value = p.value.clone();
-                            let kind = self
-                                .ui
-                                .prefs
-                                .property_types
-                                .get(&name.to_lowercase())
-                                .copied()
-                                .unwrap_or_else(|| inkstone_core::properties::Kind::infer(&value));
-                            let symbol = match kind {
-                                inkstone_core::properties::Kind::Number => "hash",
-                                inkstone_core::properties::Kind::Checkbox => "check-square",
-                                inkstone_core::properties::Kind::Date
-                                | inkstone_core::properties::Kind::DateTime => "calendar",
-                                inkstone_core::properties::Kind::List => "list",
-                                _ => "text",
-                            };
-                            let display = match serde_json::from_str::<serde_json::Value>(&value) {
-                                Ok(serde_json::Value::String(text)) => text,
-                                Ok(serde_json::Value::Null) => String::new(),
-                                Ok(serde_json::Value::Array(items)) => items
-                                    .iter()
-                                    .map(|item| {
-                                        item.as_str()
-                                            .map(str::to_owned)
-                                            .unwrap_or_else(|| item.to_string())
+                        .children(rows.enumerate().map(
+                            |(i, (name, value))| {
+                                let name = name.to_owned();
+                                let value = value.to_owned();
+                                let kind = self
+                                    .ui
+                                    .prefs
+                                    .property_types
+                                    .get(&name.to_lowercase())
+                                    .copied()
+                                    .unwrap_or_else(|| {
+                                        inkstone_core::properties::Kind::infer(&value)
+                                    });
+                                let symbol = match kind {
+                                    inkstone_core::properties::Kind::Number => "hash",
+                                    inkstone_core::properties::Kind::Checkbox => "check-square",
+                                    inkstone_core::properties::Kind::Date
+                                    | inkstone_core::properties::Kind::DateTime => "calendar",
+                                    inkstone_core::properties::Kind::List => "list",
+                                    _ => "text",
+                                };
+                                let display =
+                                    match serde_json::from_str::<serde_json::Value>(&value) {
+                                        Ok(serde_json::Value::String(text)) => text,
+                                        Ok(serde_json::Value::Null) => String::new(),
+                                        Ok(serde_json::Value::Array(items)) => items
+                                            .iter()
+                                            .map(|item| {
+                                                item.as_str()
+                                                    .map(str::to_owned)
+                                                    .unwrap_or_else(|| item.to_string())
+                                            })
+                                            .collect::<Vec<_>>()
+                                            .join(", "),
+                                        _ => value.clone(),
+                                    };
+                                div()
+                                    .id(("property", i))
+                                    .debug_selector(move || format!("property-row-{i}"))
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .px_2()
+                                    .py_2()
+                                    .rounded(px(6.))
+                                    .text_size(px(MIN_UI_FONT_SIZE))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .text_color(colors.muted)
+                                            .child(icon(symbol).size(px(14.)))
+                                            .child(div().min_w_0().truncate().child(
+                                                if name == RATING {
+                                                    "评级".to_owned()
+                                                } else {
+                                                    name.clone()
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .pl(px(22.))
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .text_color(if display.is_empty() {
+                                                colors.muted
+                                            } else {
+                                                colors.foreground
+                                            })
+                                            .child(if display.is_empty() {
+                                                "未填写".to_owned()
+                                            } else if name == RATING {
+                                                format!("{display} 星")
+                                            } else {
+                                                display
+                                            }),
+                                    )
+                                    .when(can_edit_properties, |row| {
+                                        row.cursor_pointer()
+                                            .hover(move |s| s.bg(colors.hover))
+                                            .on_click(cx.listener(move |this, _, w, cx| {
+                                                this.edit_property(&name, &value, w, cx)
+                                            }))
                                     })
-                                    .collect::<Vec<_>>()
-                                    .join(", "),
-                                _ => value.clone(),
-                            };
-                            div()
-                                .id(("property", i))
-                                .debug_selector(move || format!("property-row-{i}"))
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .px_2()
-                                .py_2()
-                                .rounded(px(6.))
-                                .text_size(px(MIN_UI_FONT_SIZE))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .text_color(colors.muted)
-                                        .child(icon(symbol).size(px(14.)))
-                                        .child(div().min_w_0().truncate().child(name.clone())),
-                                )
-                                .child(
-                                    div()
-                                        .pl(px(22.))
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .text_color(if display.is_empty() {
-                                            colors.muted
-                                        } else {
-                                            colors.foreground
-                                        })
-                                        .child(if display.is_empty() {
-                                            "未填写".to_owned()
-                                        } else {
-                                            display
-                                        }),
-                                )
-                                .when(can_edit_properties, |row| {
-                                    row.cursor_pointer()
-                                        .hover(move |s| s.bg(colors.hover))
-                                        .on_click(cx.listener(move |this, _, w, cx| {
-                                            this.edit_property(&name, &value, w, cx)
-                                        }))
-                                })
-                        }))
+                            },
+                        ))
                     }),
             )
             .into_any_element()
