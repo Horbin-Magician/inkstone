@@ -1,9 +1,11 @@
 //! Configurable columns for the expanded folder view.
 use super::*;
 use gpui_component::{
-    menu::{ContextMenuExt, PopupMenuItem},
+    button::Button,
+    menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
     table::{Column, DataTable, TableDelegate, TableEvent, TableState},
 };
+use inkstone_core::preferences::FILE_RATING_COLUMN;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -118,11 +120,19 @@ impl Metadata {
     }
 }
 
-const BUILTIN_COLUMNS: [&str; 5] = ["", "title", "authors", "year", "publication"];
+const BUILTIN_COLUMNS: [&str; 6] = [
+    "",
+    "title",
+    "authors",
+    "year",
+    "publication",
+    FILE_RATING_COLUMN,
+];
 
 fn label(key: &str) -> &str {
     match key {
         "" => "文件名",
+        FILE_RATING_COLUMN => "评级",
         "title" => "论文标题",
         "authors" => "作者",
         "year" => "发表年份",
@@ -133,7 +143,7 @@ fn label(key: &str) -> &str {
 
 fn column_sizes(key: &str) -> (f32, f32) {
     match key {
-        "year" => (80., 88.),
+        "year" | FILE_RATING_COLUMN => (80., 88.),
         "title" | "" => (128., 220.),
         _ => (96., 160.),
     }
@@ -163,6 +173,54 @@ struct FolderTable {
 }
 
 impl FolderTable {
+    fn rating_cell(&self, row: usize, cx: &App) -> AnyElement {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return gpui::Empty.into_any_element();
+        };
+        let state = workspace.read(cx);
+        let Some(path) = self.files(state).get(row).cloned() else {
+            return gpui::Empty.into_any_element();
+        };
+        let rating = state.ui.prefs.file_ratings.get(&path).copied().unwrap_or(0);
+        let weak = self.workspace.clone();
+        let stars = |units: u8| format!("{} 星", f32::from(units) / 2.);
+        let button = Button::new(SharedString::from(format!(
+            "file-rating:{}",
+            path.display()
+        )))
+        .compact()
+        .label(stars(rating))
+        .tooltip("设置文件评级")
+        .dropdown_menu(move |mut menu, _, _| {
+            for units in 0..=10 {
+                let weak = weak.clone();
+                let path = path.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(stars(units))
+                        .checked(units == rating)
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |workspace, cx| {
+                                if units == 0 {
+                                    workspace.ui.prefs.file_ratings.remove(&path);
+                                } else {
+                                    workspace.ui.prefs.file_ratings.insert(path.clone(), units);
+                                }
+                                workspace.persist_workspace(cx);
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+            menu.scrollable(true)
+        });
+        div()
+            .id(("rating-cell", row))
+            .debug_selector(move || format!("rating-cell-{row}"))
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(button)
+            .into_any_element()
+    }
+
     fn files<'a>(&self, workspace: &'a Workspace) -> &'a [PathBuf] {
         workspace
             .ui
@@ -323,6 +381,9 @@ impl TableDelegate for FolderTable {
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         let key = &self.columns[col];
+        if key == FILE_RATING_COLUMN {
+            return self.rating_cell(row, cx);
+        }
         let value = self.workspace.upgrade().and_then(|w| {
             let w = w.read(cx);
             let path = self.files(w).get(row)?;
@@ -339,7 +400,10 @@ impl TableDelegate for FolderTable {
                 metadata?.get(key).cloned()
             }
         });
-        div().truncate().child(value.unwrap_or_default())
+        div()
+            .truncate()
+            .child(value.unwrap_or_default())
+            .into_any_element()
     }
 
     fn render_tr(
@@ -495,6 +559,61 @@ mod tests {
     use std::{fs, path::Path};
 
     #[gpui::test]
+    fn folder_ratings_persist_half_stars_and_clear_independently(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("a.md"), "正文").unwrap();
+        fs::write(root.path().join("b.pdf"), "").unwrap();
+        let handle = cx.add_window(Workspace::new);
+        handle
+            .update(cx, |w, _, cx| {
+                let vault = Vault::open(root.path(), app_dir().join("recovery")).unwrap();
+                w.index = Arc::new(Index::build(&vault).unwrap());
+                w.vault = Some(vault);
+                assert!(
+                    w.ui.prefs
+                        .folder_columns
+                        .iter()
+                        .any(|key| key == FILE_RATING_COLUMN)
+                );
+                w.ui.prefs.folder_columns = vec![String::new(), FILE_RATING_COLUMN.into()];
+                w.ui.folder_files = Some(Default::default());
+                w.sync_index_ui(cx);
+            })
+            .unwrap();
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.simulate_resize(size(px(1400.), px(800.)));
+        let click = |selector: &'static str, visual: &mut VisualTestContext| {
+            visual.run_until_parked();
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            let bounds = visual.debug_bounds(selector).unwrap();
+            // Buttons align with the leading edge of the cell.
+            visual.simulate_click(
+                point(bounds.left() + px(12.), bounds.center().y),
+                Modifiers::default(),
+            );
+        };
+        let saved = || {
+            inkstone_core::preferences::Preferences::load(
+                &root.path().join(".inkstone-workspace.json"),
+            )
+            .file_ratings
+        };
+        for (cell, item, pdf_rating) in [
+            ("rating-cell-0", "popup-menu-item-Integer(7)", None),
+            ("rating-cell-1", "popup-menu-item-Integer(10)", Some(10)),
+            ("rating-cell-1", "popup-menu-item-Integer(0)", None),
+        ] {
+            click(cell, &mut visual);
+            click(item, &mut visual);
+            visual.run_until_parked();
+            let ratings = saved();
+            assert_eq!(ratings.get(Path::new("a.md")), Some(&7));
+            assert_eq!(ratings.get(Path::new("b.pdf")).copied(), pdf_rating);
+        }
+    }
+
+    #[gpui::test]
     fn expanded_folder_list_configures_note_and_attachment_columns(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let root = tempfile::tempdir().unwrap();
@@ -517,6 +636,9 @@ mod tests {
                 w.index = Arc::new(Index::build(&vault).unwrap());
                 w.vault = Some(vault);
                 w.ui.folder_files = Some(Default::default());
+                w.ui.prefs
+                    .folder_columns
+                    .retain(|key| key != FILE_RATING_COLUMN);
                 w.ui.prefs.folder_columns.push("123".into());
                 w.sync_index_ui(cx);
             })
@@ -660,7 +782,7 @@ mod tests {
             visual.simulate_mouse_up(first.center(), MouseButton::Right, Modifiers::default());
         };
         open_menu(&mut visual);
-        click("popup-menu-item-Integer(5)", &mut visual); // Show status.
+        click("popup-menu-item-Integer(6)", &mut visual); // Show status.
         open_menu(&mut visual);
         click("popup-menu-item-Integer(1)", &mut visual); // Hide filename.
         visual.run_until_parked();

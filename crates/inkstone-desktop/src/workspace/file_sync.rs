@@ -369,6 +369,20 @@ impl Workspace {
                 }
             });
         }
+        let ratings = &mut self.ui.prefs.file_ratings;
+        let mut moved = Vec::new();
+        ratings.retain(|path, rating| {
+            if path == old {
+                moved.extend(new.map(|new| (new.to_owned(), *rating)));
+                false
+            } else if folder && let Ok(suffix) = path.strip_prefix(old) {
+                moved.extend(new.map(|new| (new.join(suffix), *rating)));
+                false
+            } else {
+                true
+            }
+        });
+        ratings.extend(moved);
         self.ui.prefs.anchor_bookmarks.retain_mut(|entry| {
             let affected = entry.path == old || (folder && entry.path.starts_with(old));
             if affected {

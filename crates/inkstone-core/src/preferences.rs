@@ -169,6 +169,8 @@ pub struct Preferences {
     pub folder_columns: Vec<String>,
     /// Relative shares of space above the minimum width, including hidden columns.
     pub folder_column_weights: std::collections::BTreeMap<String, f32>,
+    /// Nonzero file ratings in half-star units, keyed by vault-relative path.
+    pub file_ratings: std::collections::BTreeMap<PathBuf, u8>,
     pub sort_descending: bool,
     pub sort_by: crate::file_order::SortBy,
     pub bookmarks: Vec<PathBuf>,
@@ -240,10 +242,18 @@ impl Default for Preferences {
             search_descending: false,
             left_width: 250.,
             right_width: 260.,
-            folder_columns: ["", "title", "authors", "year", "publication"]
-                .map(str::to_owned)
-                .to_vec(),
+            folder_columns: [
+                "",
+                "title",
+                "authors",
+                "year",
+                "publication",
+                FILE_RATING_COLUMN,
+            ]
+            .map(str::to_owned)
+            .to_vec(),
             folder_column_weights: Default::default(),
+            file_ratings: Default::default(),
             sort_descending: false,
             sort_by: Default::default(),
             bookmarks: vec![],
@@ -263,6 +273,9 @@ impl Default for Preferences {
         }
     }
 }
+/// Internal column key, separate from user-defined frontmatter properties.
+pub const FILE_RATING_COLUMN: &str = "\0rating";
+
 impl Preferences {
     pub fn load(path: &Path) -> Self {
         Self::load_with_warning(path).0
