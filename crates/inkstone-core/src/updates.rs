@@ -12,6 +12,9 @@ use std::{
     time::Duration,
 };
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 pub const REPOSITORY: &str = "https://github.com/Horbin-Magician/inkstone";
 const ENDPOINT: &str = "https://api.github.com/repos/Horbin-Magician/inkstone/releases/latest";
 const MAX_METADATA: u64 = 1024 * 1024;
@@ -276,9 +279,8 @@ fn copy_verified(
     Ok(())
 }
 
-/// Launch only a verified package, using an argument (never a shell command).
-/// Successful handoff preserves the package for the external installer.
-pub fn open_installer(download: Download) -> Result<PathBuf> {
+/// Install a verified update. Windows keeps the package for its external installer.
+pub fn install_update(download: Download, _version: &str) -> Result<Option<PathBuf>> {
     #[cfg(windows)]
     let _guard = {
         use std::os::windows::fs::OpenOptionsExt;
@@ -290,23 +292,20 @@ pub fn open_installer(download: Download) -> Result<PathBuf> {
     download.verify()?;
     #[cfg(target_os = "macos")]
     {
-        let status = std::process::Command::new("/usr/bin/open")
-            .arg(&download.path)
-            .status()?;
-        ensure!(status.success(), "无法打开安装包");
+        macos::install(&download.path, _version)?;
+        Ok(None)
     }
     #[cfg(windows)]
-    std::process::Command::new(&download.path)
-        .spawn()
-        .context("无法启动安装程序")?;
-    #[cfg(not(any(target_os = "macos", windows)))]
-    bail!("暂不支持当前系统的安装包");
-    #[cfg(any(target_os = "macos", windows))]
     {
+        std::process::Command::new(&download.path)
+            .spawn()
+            .context("无法启动安装程序")?;
         let path = download.path.clone();
         let _ = download.directory.keep();
-        Ok(path)
+        Ok(Some(path))
     }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    bail!("暂不支持当前系统的安装包");
 }
 
 #[cfg(test)]

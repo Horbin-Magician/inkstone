@@ -1081,7 +1081,7 @@ fn replace_with_backup_hook(
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn rename_atomic(source: &Path, dest: &Path, exchange: bool) -> io::Result<()> {
+pub(crate) fn rename_atomic(source: &Path, dest: &Path, exchange: bool) -> io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let source = CString::new(source.as_os_str().as_bytes())?;
     let dest = CString::new(dest.as_os_str().as_bytes())?;

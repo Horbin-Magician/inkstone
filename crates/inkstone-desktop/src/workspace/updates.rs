@@ -30,8 +30,8 @@ enum Phase {
     Available,
     Downloading,
     Ready,
-    Opening,
-    Opened,
+    Installing,
+    Finished,
     Failed,
 }
 #[derive(Default)]
@@ -54,8 +54,11 @@ impl State {
     fn busy(&self) -> bool {
         matches!(
             self.phase,
-            Phase::Checking | Phase::Downloading | Phase::Opening
+            Phase::Checking | Phase::Downloading | Phase::Installing
         )
+    }
+    fn awaiting_restart(&self) -> bool {
+        cfg!(target_os = "macos") && self.phase == Phase::Finished
     }
     fn label(&self) -> String {
         if let Some(error) = &self.error {
@@ -73,14 +76,15 @@ impl State {
                 self.total.load(Ordering::Relaxed) as f64 / 1_048_576.
             ),
             Phase::Ready => "下载完成，SHA-256 校验通过".into(),
-            Phase::Opening => "正在校验并打开安装包…".into(),
-            Phase::Opened => "安装包已打开，请按安装界面完成更新".into(),
+            Phase::Installing => "正在校验并安装更新…".into(),
+            Phase::Finished if cfg!(target_os = "macos") => "新版已安装".into(),
+            Phase::Finished => "安装包已打开，请按安装界面完成更新".into(),
             Phase::Failed => "操作失败，请重试".into(),
         }
     }
     fn detail(&self) -> String {
         if self.error.is_some() {
-            return "请检查网络连接或稍后重试".into();
+            return "可稍后重试".into();
         }
         match self.phase {
             Phase::Idle => format!(
@@ -99,9 +103,12 @@ impl State {
                 "正在中断传输并清理临时文件…".into()
             }
             Phase::Downloading => "下载完成后将自动校验文件完整性".into(),
-            Phase::Ready => "安装包已通过完整性校验，可以打开安装".into(),
-            Phase::Opening => "正在校验文件并启动系统安装程序…".into(),
-            Phase::Opened => "请先保存笔记并退出应用，按安装界面完成更新".into(),
+            Phase::Ready => "安装包已通过完整性校验，可以开始安装".into(),
+            Phase::Installing => "请稍候，正在处理安装包…".into(),
+            Phase::Finished if cfg!(target_os = "macos") => {
+                "保存笔记后退出并重新打开墨砚，即可使用新版".into()
+            }
+            Phase::Finished => "请先保存笔记并退出应用，按安装界面完成更新".into(),
             Phase::Failed => "请检查网络连接后重试".into(),
         }
     }
@@ -132,7 +139,7 @@ impl Workspace {
     }
 
     pub(super) fn check_updates(&mut self, cx: &mut Context<Self>) {
-        if self.updates.busy() {
+        if self.updates.busy() || self.updates.awaiting_restart() {
             return;
         }
         self.updates = State::default();
@@ -218,29 +225,33 @@ impl Workspace {
         cx.notify();
     }
 
-    fn open_update(&mut self, cx: &mut Context<Self>) {
+    fn install_update(&mut self, cx: &mut Context<Self>) {
         if self.updates.busy() {
             return;
         }
+        let Some(release) = &self.updates.release else {
+            return;
+        };
+        let version = release.version.clone();
         let Some(download) = self.updates.download.take() else {
             return;
         };
-        self.updates.phase = Phase::Opening;
+        self.updates.phase = Phase::Installing;
         self.updates.error = None;
         let task = cx
             .background_executor()
-            .spawn(async move { updates::open_installer(download) });
+            .spawn(async move { updates::install_update(download, &version) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(path) => {
-                        this.updates.phase = Phase::Opened;
-                        this.updates.opened = Some(path);
+                        this.updates.phase = Phase::Finished;
+                        this.updates.opened = path;
                     }
                     Err(error) => {
                         this.updates.phase = Phase::Failed;
-                        this.updates.error = Some(format!("打开安装包失败：{error}，请重新下载"));
+                        this.updates.error = Some(format!("安装更新失败：{error:#}，请重新下载"));
                     }
                 }
                 cx.notify();
@@ -273,16 +284,20 @@ impl Workspace {
             controls = controls.child(
                 Button::new("open-update")
                     .primary()
-                    .label("打开安装包")
+                    .label(if cfg!(target_os = "macos") {
+                        "安装更新"
+                    } else {
+                        "打开安装包"
+                    })
                     .disabled(state.busy())
-                    .on_click(cx.listener(|this, _, _, cx| this.open_update(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.install_update(cx))),
             );
-        } else if state.release.is_some() {
+        } else if state.release.is_some() && !state.awaiting_restart() {
             controls = controls.child(
                 Button::new("download-update")
                     .primary()
                     .icon(super::ui::icon("download").size(px(15.)))
-                    .label(if matches!(state.phase, Phase::Failed | Phase::Opened) {
+                    .label(if matches!(state.phase, Phase::Failed | Phase::Finished) {
                         "重新下载"
                     } else {
                         "下载更新"
@@ -309,7 +324,7 @@ impl Workspace {
                 Button::new("check-updates")
                     .icon(super::ui::icon("refresh-cw").size(px(15.)))
                     .label("检查更新")
-                    .disabled(state.busy())
+                    .disabled(state.busy() || state.awaiting_restart())
                     .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx))),
             ),
         );
@@ -318,7 +333,7 @@ impl Workspace {
             let is_error = state.phase == Phase::Failed || state.error.is_some();
             let badge_bg = if is_error { danger_tint } else { accent_tint };
             let glyph: AnyElement = match state.phase {
-                Phase::Checking | Phase::Opening => Spinner::new()
+                Phase::Checking | Phase::Installing => Spinner::new()
                     .small()
                     .color(palette.accent.into())
                     .into_any_element(),
@@ -330,7 +345,7 @@ impl Workspace {
                     .size(px(18.))
                     .text_color(palette.accent)
                     .into_any_element(),
-                Phase::Current | Phase::Ready | Phase::Opened => super::ui::icon("check")
+                Phase::Current | Phase::Ready | Phase::Finished => super::ui::icon("check")
                     .size(px(18.))
                     .text_color(palette.accent)
                     .into_any_element(),
@@ -551,7 +566,7 @@ impl Workspace {
                             .line_height(relative(1.45))
                             .text_color(palette.muted)
                             .child(if cfg!(target_os = "macos") {
-                                "下载后打开 DMG。保存笔记并退出应用，再将新版本拖入 Applications 替换旧版本。"
+                                "下载后点击“安装更新”，墨砚会自动替换当前应用。下次启动时使用新版。"
                             } else {
                                 "下载后打开安装器。请先保存笔记，按安装界面提示退出应用并完成更新。"
                             }),
@@ -800,7 +815,7 @@ mod tests {
     #[test]
     fn only_active_operations_lock_controls_and_drop_cancels_worker() {
         let mut state = State::default();
-        for phase in [Phase::Checking, Phase::Downloading, Phase::Opening] {
+        for phase in [Phase::Checking, Phase::Downloading, Phase::Installing] {
             state.phase = phase;
             assert!(state.busy());
         }
@@ -809,7 +824,7 @@ mod tests {
             Phase::Current,
             Phase::Available,
             Phase::Ready,
-            Phase::Opened,
+            Phase::Finished,
             Phase::Failed,
         ] {
             state.phase = phase;
