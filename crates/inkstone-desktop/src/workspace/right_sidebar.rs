@@ -739,8 +739,14 @@ impl Workspace {
                                     .child("选择文件以查看属性"),
                             )
                         })
+                        .when(self.ui.property_row.as_deref() == Some(""), |s| {
+                            s.child(self.inline_property_editor(cx))
+                        })
                         .children(rows.enumerate().map(
                             |(i, (name, value))| {
+                                if self.ui.property_row.as_deref() == Some(name) {
+                                    return self.inline_property_editor(cx);
+                                }
                                 let name = name.to_owned();
                                 let value = value.to_owned();
                                 let kind = self
@@ -825,6 +831,7 @@ impl Workspace {
                                                 this.edit_property(&name, &value, w, cx)
                                             }))
                                     })
+                                    .into_any_element()
                             },
                         ))
                     }),

@@ -192,7 +192,7 @@ impl Workspace {
             .into_any_element()
     }
     pub(super) fn focus_after_link_update(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.ui.property_open {
+        if self.ui.property_row.is_some() {
             self.ui.property_value.update(cx, |s, cx| s.focus(w, cx));
         } else if self.ui.name_mode.is_some() {
             self.name.update(cx, |s, cx| s.focus(w, cx));

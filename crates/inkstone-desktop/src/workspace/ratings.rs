@@ -129,13 +129,13 @@ mod tests {
                     w.ui.property_value
                         .update(cx, |s, cx| s.set_value(invalid, window, cx));
                     w.save_property(window, cx);
-                    assert!(w.ui.property_open);
+                    assert!(w.ui.property_row.is_some());
                     assert!(!w.ui.property_error.is_empty());
                 }
                 w.ui.property_value
                     .update(cx, |s, cx| s.set_value("2.5", window, cx));
                 w.save_property(window, cx);
-                assert!(!w.ui.property_open);
+                assert!(w.ui.property_row.is_none());
                 let editor = w.current_pane().unwrap().read(cx).editor.clone();
                 assert_eq!(
                     editor.read(cx).value().as_ref(),

@@ -170,7 +170,8 @@ pub(super) struct UiState {
     pub note_folder_input: Entity<InputState>,
     pub attachment_folder_input: Entity<InputState>,
     _location_subscriptions: Vec<Subscription>,
-    pub property_open: bool,
+    pub property_row: Option<String>,
+    pub property_focus: FocusHandle,
     pub property_kind: inkstone_core::properties::Kind,
     pub property_error: String,
     _property_subscriptions: Vec<Subscription>,
@@ -368,7 +369,8 @@ impl UiState {
             &property_list_entry,
             window,
             |this, _, event: &InputEvent, w, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) && this.ui.property_open {
+                if matches!(event, InputEvent::PressEnter { .. }) && this.ui.property_row.is_some()
+                {
                     this.add_property_list_item(w, cx);
                 }
             },
@@ -411,7 +413,7 @@ impl UiState {
                             this.sync_property_dates(w, cx);
                             cx.notify();
                         }
-                        InputEvent::PressEnter { .. } if this.ui.property_open => {
+                        InputEvent::PressEnter { .. } if this.ui.property_row.is_some() => {
                             this.save_property(w, cx)
                         }
                         _ => (),
@@ -519,7 +521,8 @@ impl UiState {
             note_folder_input,
             attachment_folder_input,
             _location_subscriptions: location_subscriptions,
-            property_open: false,
+            property_row: None,
+            property_focus: cx.focus_handle(),
             property_kind: Default::default(),
             property_error: String::new(),
             _property_subscriptions: property_subscriptions,
@@ -1381,6 +1384,13 @@ impl Workspace {
         })
         .detach();
     }
+    pub(super) fn end_property_edit(&mut self) {
+        self.ui.property_row = None;
+        self.ui.property_error.clear();
+        self.ui.property_baseline = None;
+        self.ui.property_original = None;
+    }
+
     pub(super) fn close_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.ui.link_update.take().is_some() {
             self.notifications
@@ -1396,10 +1406,7 @@ impl Workspace {
         self.ui.settings_target = None;
         self.ui.hotkey_recording = None;
         self.ui.hotkey_recording_focus = None;
-        self.ui.property_open = false;
-        self.ui.property_error.clear();
-        self.ui.property_baseline = None;
-        self.ui.property_original = None;
+        self.end_property_edit();
         self.close_review_panels(window, cx);
     }
 
@@ -2361,6 +2368,11 @@ impl Render for Workspace {
         let weak = cx.entity().downgrade();
         let left_open = self.ui.prefs.left_open && !self.ui.focus_mode;
         let right_open = self.ui.prefs.right_open && !self.ui.focus_mode;
+        if self.ui.property_row.is_some()
+            && (!right_open || self.ui.right_mode != 4 || !self.property_target_is_current(cx))
+        {
+            self.end_property_edit();
+        }
         let left_min = if cfg!(target_os = "macos") {
             240.
         } else {

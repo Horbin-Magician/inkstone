@@ -492,7 +492,9 @@ impl Workspace {
             value
         };
         self.ui.property_baseline = Some((target, text));
-        self.ui.property_open = true;
+        self.ui.property_row = Some(name.to_owned());
+        self.ui.right_mode = 4;
+        self.ui.prefs.right_open = true;
         self.ui.property_error.clear();
         self.ui
             .property_list_entry
@@ -527,10 +529,30 @@ impl Workspace {
                 .update(cx, |s, cx| s.focus(w, cx));
         }
         if self.effective_property_kind(cx) == inkstone_core::properties::Kind::Checkbox {
-            w.focus(&self.ui.modal_focus, cx);
+            w.focus(&self.ui.property_focus, cx);
+        }
+        if name.is_empty() {
+            self.ui.property_key.update(cx, |s, cx| s.focus(w, cx));
         }
         cx.notify();
     }
+
+    pub(super) fn property_target_is_current(&self, cx: &App) -> bool {
+        match self.ui.property_baseline.as_ref().map(|(target, _)| target) {
+            Some(PropertyTarget::Tab(id)) => self
+                .active
+                .and_then(|i| self.tabs.get(i))
+                .is_some_and(|tab| tab.id == *id),
+            Some(PropertyTarget::FolderFile {
+                path, generation, ..
+            }) => {
+                self.generation == *generation
+                    && self.selected_folder_file(cx) == Some(path.as_path())
+            }
+            None => false,
+        }
+    }
+
     pub(super) fn effective_property_kind(
         &self,
         cx: &Context<Self>,
@@ -573,7 +595,7 @@ impl Workspace {
             self.ui.property_value.update(cx, |s, cx| {
                 s.set_value((s.value().as_ref() == "true").to_string(), w, cx)
             });
-            w.focus(&self.ui.modal_focus, cx);
+            w.focus(&self.ui.property_focus, cx);
         } else if kind == Kind::List {
             self.ui
                 .property_list_entry
@@ -610,7 +632,8 @@ impl Workspace {
     ) {
         use inkstone_core::properties::Kind;
         let kind = self.effective_property_kind(cx);
-        if !self.ui.property_open || !matches!((index, kind), (0, Kind::Date) | (1, Kind::DateTime))
+        if self.ui.property_row.is_none()
+            || !matches!((index, kind), (0, Kind::Date) | (1, Kind::DateTime))
         {
             return;
         }
@@ -649,7 +672,7 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.ui.property_open
+        if self.ui.property_row.is_none()
             || self.effective_property_kind(cx) != inkstone_core::properties::Kind::List
         {
             return false;
@@ -692,7 +715,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Ok(mut items) = self.property_list_values(cx)
-            && self.ui.property_open
+            && self.ui.property_row.is_some()
             && self.effective_property_kind(cx) == inkstone_core::properties::Kind::List
             && index < items.len()
         {
@@ -741,10 +764,7 @@ impl Workspace {
                     self.ui.prefs.property_types.insert(key, kind);
                     self.persist_workspace(cx);
                 }
-                self.ui.property_open = false;
-                self.ui.property_error.clear();
-                self.ui.property_baseline = None;
-                self.ui.property_original = None;
+                self.end_property_edit();
                 self.notifications.publish(
                     if delete {
                         "属性已删除。"

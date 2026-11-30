@@ -191,7 +191,7 @@ impl Workspace {
         if self.ui.name_mode.is_some()
             || self.ui.quick_open
             || self.ui.settings
-            || self.ui.property_open
+            || self.ui.property_focus.contains_focused(window, cx)
         {
             return;
         }
@@ -226,7 +226,7 @@ impl Workspace {
         if self.ui.name_mode.is_some()
             || self.ui.quick_open
             || self.ui.settings
-            || self.ui.property_open
+            || self.ui.property_focus.contains_focused(window, cx)
             || !self.ensure_active_note(window, cx)
         {
             return;
@@ -268,7 +268,7 @@ impl Workspace {
         if self.ui.name_mode.is_some()
             || self.ui.quick_open
             || self.ui.settings
-            || self.ui.property_open
+            || self.ui.property_focus.contains_focused(window, cx)
             || !self.ensure_active_note(window, cx)
         {
             return;
@@ -303,7 +303,7 @@ impl Workspace {
         if self.ui.name_mode.is_some()
             || self.ui.quick_open
             || self.ui.settings
-            || self.ui.property_open
+            || self.ui.property_focus.contains_focused(window, cx)
             || !self.ensure_active_note(window, cx)
         {
             return;
@@ -338,7 +338,7 @@ impl Workspace {
         if self.ui.name_mode.is_some()
             || self.ui.quick_open
             || self.ui.settings
-            || self.ui.property_open
+            || self.ui.property_focus.contains_focused(window, cx)
         {
             return;
         }
@@ -525,7 +525,7 @@ impl Workspace {
                 if self.ui.name_mode.is_none()
                     && !self.ui.quick_open
                     && !self.ui.settings
-                    && !self.ui.property_open
+                    && !self.ui.property_focus.contains_focused(window, cx)
                     && self.ensure_active_note(window, cx)
                     && let Some(pane) = self.current_pane()
                 {

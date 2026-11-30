@@ -258,7 +258,7 @@ impl Workspace {
             if matches!(id, 86..=94)
                 && (self.ui.settings
                     || self.ui.name_mode.is_some()
-                    || self.ui.property_open
+                    || self.ui.property_focus.contains_focused(window, cx)
                     || self.ui.trash_open)
             {
                 return;

@@ -79,11 +79,11 @@ fn expanded_folder_list_opens_files_and_existing_tabs(cx: &mut TestAppContext) {
     click("property-row-0", &mut visual);
     handle
         .update(&mut visual, |w, window, cx| {
-            assert!(w.ui.property_open);
+            assert!(w.ui.property_row.is_some());
             w.ui.property_value
                 .update(cx, |s, cx| s.set_value("3.5", window, cx));
             w.save_property(window, cx);
-            assert!(!w.ui.property_open, "{}", w.ui.property_error);
+            assert!(w.ui.property_row.is_none(), "{}", w.ui.property_error);
             let file = root.path().join("folder/nested/image.png");
             assert_eq!(
                 attachment_properties::AttachmentProperties::open(&file).text(),
@@ -100,14 +100,33 @@ fn expanded_folder_list_opens_files_and_existing_tabs(cx: &mut TestAppContext) {
     visual.update(|window, cx| window.draw(cx).clear(cx));
     assert!(visual.debug_bounds("property-row-1").is_some()); // Status and default rating.
     click("property-row-0", &mut visual);
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    let sidebar = visual.debug_bounds("workspace-right-panel").unwrap();
+    let editor = visual.debug_bounds("inline-property-editor").unwrap();
+    assert!(sidebar.contains(&editor.center()));
+    assert!(visual.debug_bounds("modal-body").is_none());
+    visual.simulate_keystrokes("x");
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("inline-property-editor").is_none());
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("folder/note10.md")).unwrap(),
+        "---\nstatus: 草稿\n---\n"
+    );
+    click("property-row-0", &mut visual);
     handle
         .update(&mut visual, |w, window, cx| {
-            assert!(w.ui.property_open);
+            assert!(w.ui.property_row.is_some());
             assert_eq!(w.ui.property_key.read(cx).value().as_ref(), "status");
             w.ui.property_value
                 .update(cx, |s, cx| s.set_value("完成", window, cx));
-            w.save_property(window, cx);
-            assert!(!w.ui.property_open, "{}", w.ui.property_error);
+        })
+        .unwrap();
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    handle
+        .update(&mut visual, |w, _, _| {
+            assert!(w.ui.property_row.is_none(), "{}", w.ui.property_error);
             let text = std::fs::read_to_string(root.path().join("folder/note10.md")).unwrap();
             assert!(text.contains("完成"));
             assert!(w.showing_folder_list());
@@ -2798,7 +2817,7 @@ fn property_types_preserve_numeric_text_and_validate_conversions(cx: &mut TestAp
             w.ui.property_value
                 .update(cx, |s, cx| s.set_value("not a number", window, cx));
             w.save_property(window, cx);
-            assert!(w.ui.property_open);
+            assert!(w.ui.property_row.is_some());
             assert!(editor.read(cx).value().contains("code: 123"));
             assert_eq!(w.ui.property_error, "请输入有效数字。");
             w.edit_property("code", "123", window, cx);
@@ -2836,7 +2855,7 @@ fn property_rename_delete_undo_and_stale_dialog(cx: &mut TestAppContext) {
                 s.replace_all(format!("{source}外部变化"), window, cx)
             });
             w.delete_property(window, cx);
-            assert!(w.ui.property_open);
+            assert!(w.ui.property_row.is_some());
             assert_eq!(
                 editor.read(cx).value().as_ref(),
                 format!("{source}外部变化")
@@ -2858,7 +2877,7 @@ fn property_editor_preserves_multiline_aliases_and_rejects_invalid_lists(cx: &mu
             w.edit_property(&property.name, &property.value, window, cx);
             assert!(w.ui.property_value.read(cx).value().contains("Smith, John"));
             w.save_property(window, cx);
-            assert!(!w.ui.property_open);
+            assert!(w.ui.property_row.is_none());
             let editor = w.current_pane().unwrap().read(cx).editor.clone();
             assert_eq!(
                 inkstone_core::index::parse(&editor.read(cx).value()).aliases,
@@ -2868,7 +2887,7 @@ fn property_editor_preserves_multiline_aliases_and_rejects_invalid_lists(cx: &mu
             assert_eq!(editor.read(cx).value().as_ref(), source);
             w.edit_property("aliases", "[broken", window, cx);
             w.save_property(window, cx);
-            assert!(w.ui.property_open);
+            assert!(w.ui.property_row.is_some());
             assert_eq!(editor.read(cx).value().as_ref(), source);
         })
         .unwrap();
@@ -3236,7 +3255,7 @@ fn rename_link_prompt_supports_skip_once_always_and_conflict(cx: &mut TestAppCon
             w.add_tab("a.md".into(), Some("A".into()), false, window, cx);
             w.name.update(cx, |s, cx| s.set_value("b.md", window, cx));
             w.manage_note(false, window, cx);
-            w.ui.property_open = true;
+            w.edit_property("", "", window, cx);
             w.ui.property_value
                 .update(cx, |s, cx| s.set_value("未提交值", window, cx));
         })
@@ -3251,7 +3270,7 @@ fn rename_link_prompt_supports_skip_once_always_and_conflict(cx: &mut TestAppCon
         .update(cx, |w, window, cx| {
             assert_eq!(w.ui.link_update.as_ref().unwrap().len(), 1);
             w.close_overlays(window, cx);
-            assert!(w.ui.property_open);
+            assert!(w.ui.property_row.is_some());
             assert_eq!(w.ui.property_value.read(cx).value(), "未提交值");
             w.close_overlays(window, cx);
         })
@@ -7133,7 +7152,7 @@ fn attachment_property_edits_persist_and_reject_stale_retries(cx: &mut TestAppCo
             w.ui.property_value
                 .update(cx, |s, cx| s.set_value("Figure A", window, cx));
             w.save_property(window, cx);
-            assert!(!w.ui.property_open);
+            assert!(w.ui.property_row.is_none());
             let mut other = attachment_properties::AttachmentProperties::open(&path);
             let text = other.source.clone().unwrap().unwrap();
             let field = inkstone_core::properties::parse(&text).remove(0);
@@ -7142,7 +7161,7 @@ fn attachment_property_edits_persist_and_reject_stale_retries(cx: &mut TestAppCo
             other.save(newer.clone()).unwrap();
             for _ in 0..2 {
                 w.delete_property(window, cx);
-                assert!(w.ui.property_open);
+                assert!(w.ui.property_row.is_some());
                 assert_eq!(
                     attachment_properties::AttachmentProperties::open(&path)
                         .source

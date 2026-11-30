@@ -15,6 +15,7 @@ mod note_open;
 mod notifications;
 mod paper_tasks;
 mod pdf_parse;
+mod property_editor;
 mod ratings;
 mod right_sidebar;
 mod save_coordinator;
