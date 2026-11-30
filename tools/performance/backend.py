@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 
 from file_hash import sha256 as digest, verify_unchanged
-from process_log import run_logged
+from process_log import peak_rss_bytes, run_logged
 
 
 def metrics(stdout):
@@ -23,7 +23,8 @@ def metrics(stdout):
     for line in stdout.splitlines():
         tokens = re.findall(r'(\w+)=([^\s]+)', line)
         # Only explicitly named stage timings, never arbitrary source text.
-        stage = line.split()[0] if line.split() else ''
+        words = line.split(maxsplit=1)
+        stage = words[0] if words else ''
         for key, value in tokens:
             if key.endswith('_ms'):
                 name = key if key not in ('p50_ms', 'max_ms') else f'{stage}.{key}'
@@ -98,7 +99,7 @@ def main():
             runs.append({
                 'count': count, 'iteration': iteration + 1, 'command': command,
                 'fixture_root': str(fixture_root), 'metrics': metrics(completed.stdout),
-                'process_peak_rss_bytes': int(re.search(r'(\d+)\s+maximum resident set size', completed.stderr)[1]),
+                'process_peak_rss_bytes': peak_rss_bytes(completed.stderr),
             })
             (root / 'runs.json').write_text(json.dumps(runs, indent=2))
     verify_unchanged(binary, metadata['binary_sha256'])

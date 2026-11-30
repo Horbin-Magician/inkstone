@@ -4,14 +4,13 @@ import hashlib
 import json
 from pathlib import Path
 import platform
-import re
 import statistics
 import subprocess
 import sys
 import tempfile
 
 from file_hash import sha256, verify_unchanged
-from process_log import run_logged
+from process_log import peak_rss_bytes, run_logged
 
 
 def main():
@@ -67,7 +66,7 @@ def main():
             assert measured["bytes"] == fixture["bytes"]
             assert measured["cancelled_before_remote"]
             measured.update({"fixture": name, "round": round_number,
-                             "peak_rss_bytes": int(re.search(r"(\d+)\s+maximum resident set size", result.stderr)[1])})
+                             "peak_rss_bytes": peak_rss_bytes(result.stderr)})
             results.append(measured)
     # Independent content verification is outside the measured processes.
     for fixture in manifest["fixtures"]:

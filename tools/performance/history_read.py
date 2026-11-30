@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 
 from file_hash import sha256, verify_unchanged
-from process_log import run_logged
+from process_log import peak_rss_bytes, run_logged
 
 
 def main():
@@ -59,7 +59,7 @@ def main():
             else:
                 assert f"baseline_bytes={metadata['body_bytes_each']} draft_bytes={metadata['body_bytes_each']}" in result.stdout
             elapsed = float(re.search(r"elapsed_ms=([\d.]+)", result.stdout)[1])
-            rss = int(re.search(r"(\d+)\s+maximum resident set size", result.stderr)[1])
+            rss = peak_rss_bytes(result.stderr)
             runs.append({"mode": mode, "iteration": iteration, "elapsed_ms": elapsed, "max_rss_bytes": rss})
     assert sha256(fixture) == metadata["fixture_sha256"]
     verify_unchanged(binary, metadata["binary_sha256"])
