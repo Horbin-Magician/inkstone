@@ -2,6 +2,7 @@ mod destinations;
 mod links;
 mod parsing;
 mod search;
+pub use search::{SearchCursor, SearchOrder};
 #[cfg(test)]
 mod tests;
 

@@ -1,6 +1,76 @@
 //! Filename ranking and bounded, ordered full-text search.
 
-use super::{Index, SearchHit};
+use super::{Index, IndexedNote, SearchHit};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+/// Sorted notes from one immutable snapshot. A complete order can serve
+/// subsequent queries with the same index and sort settings.
+#[derive(Clone)]
+pub struct SearchOrder(Arc<[(PathBuf, Arc<IndexedNote>, bool)]>);
+
+impl SearchOrder {
+    pub fn cursor(&self, query: crate::search::Query) -> SearchCursor {
+        SearchCursor {
+            query,
+            order: self.clone(),
+            position: 0,
+            last_line: 0,
+            complete: true,
+            reuse_matches: false,
+        }
+    }
+}
+
+/// Remaining candidates in display order. Only a note spanning the page
+/// boundary may need its earlier matching lines examined again.
+pub struct SearchCursor {
+    query: crate::search::Query,
+    order: SearchOrder,
+    position: usize,
+    complete: bool,
+    reuse_matches: bool,
+    last_line: usize,
+}
+
+impl SearchCursor {
+    pub fn complete_order(&self) -> Option<SearchOrder> {
+        self.complete.then(|| self.order.clone())
+    }
+
+    pub fn next_hits(
+        &mut self,
+        limit: usize,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<Vec<SearchHit>> {
+        let query = &self.query;
+        let mut hits = Vec::new();
+        while hits.len() < limit {
+            if cancelled() {
+                return None;
+            }
+            let Some((path, note, matched)) = self.order.0.get(self.position) else {
+                break;
+            };
+            if self.last_line > 0
+                || (self.reuse_matches && *matched)
+                || query.matches(path, &note.text)
+            {
+                let before = hits.len();
+                append_note_hits(query, path, note, self.last_line, limit - before, &mut hits);
+                if hits.len() == limit {
+                    self.last_line = hits.last().expect("page is nonempty").line;
+                    break;
+                }
+            }
+            self.position += 1;
+            self.last_line = 0;
+        }
+        (!cancelled()).then_some(hits)
+    }
+}
 
 impl Index {
     pub fn filenames(&self, query: &str) -> Vec<SearchHit> {
@@ -189,6 +259,56 @@ impl Index {
             return (!cancelled()).then(Vec::new);
         }
         let mut hits = vec![];
+        let notes = self.search_candidates(query, by, descending, limit, &cancelled)?;
+        for (path, note, matched) in notes {
+            if cancelled() {
+                return None;
+            }
+            if !matched && !query.matches(path, &note.text) {
+                continue;
+            }
+            let remaining = limit - hits.len();
+            append_note_hits(query, path, note, 0, remaining, &mut hits);
+            if hits.len() == limit {
+                return (!cancelled()).then_some(hits);
+            }
+        }
+        (!cancelled()).then_some(hits)
+    }
+    /// Prepare once when the caller will request successive pages.
+    pub fn search_cursor(
+        &self,
+        query: crate::search::Query,
+        by: crate::file_order::SortBy,
+        descending: bool,
+        limit: usize,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<SearchCursor> {
+        let notes = self.search_candidates(&query, by, descending, limit, &cancelled)?;
+        let complete = notes.len() == self.notes.len();
+        Some(SearchCursor {
+            query,
+            complete,
+            reuse_matches: true,
+            position: 0,
+            order: SearchOrder(
+                notes
+                    .into_iter()
+                    .map(|(path, note, matched)| (path.clone(), note.clone(), matched))
+                    .collect(),
+            ),
+            last_line: 0,
+        })
+    }
+
+    fn search_candidates(
+        &self,
+        query: &crate::search::Query,
+        by: crate::file_order::SortBy,
+        descending: bool,
+        limit: usize,
+        cancelled: &impl Fn() -> bool,
+    ) -> Option<Vec<(&PathBuf, &Arc<IndexedNote>, bool)>> {
         // Before reaching the cap, discard nonmatches without sorting them.
         // Once enough documents match, defer the rest of the matching until
         // after sorting so common queries can stop early. Every matching note
@@ -217,51 +337,50 @@ impl Index {
                 descending,
             )
         });
-        for (path, note, matched) in notes {
-            if cancelled() {
-                return None;
-            }
-            if !matched && !query.matches(path, &note.text) {
-                continue;
-            }
-            let title_highlights = query.title_highlights(path, &note.text);
-            let before = hits.len();
-            for found in query.matching_lines(path, &note.text, limit - hits.len()) {
-                hits.push(SearchHit {
-                    path: path.clone(),
-                    display_name: None,
-                    offset: found.offset,
-                    match_end: found.match_end,
-                    line: found.line,
-                    excerpt: note.text[found.range].to_string(),
-                    highlights: found.highlights,
-                    title_highlights: title_highlights.clone(),
-                });
-            }
-            if hits.len() == before {
-                // Any body match already produced a line hit. Metadata-only
-                // matches use the first line without running the query again.
-                hits.push(SearchHit {
-                    path: path.clone(),
-                    display_name: None,
-                    offset: 0,
-                    match_end: 0,
-                    line: 1,
-                    excerpt: note
-                        .text
-                        .chars()
-                        .take_while(|ch| *ch != '\n')
-                        .take(120)
-                        .collect(),
-                    highlights: vec![],
-                    title_highlights,
-                });
-            }
-            if hits.len() == limit {
-                return (!cancelled()).then_some(hits);
-            }
-        }
-        (!cancelled()).then_some(hits)
+        Some(notes)
+    }
+}
+
+fn append_note_hits(
+    query: &crate::search::Query,
+    path: &Path,
+    note: &IndexedNote,
+    last_line: usize,
+    limit: usize,
+    hits: &mut Vec<SearchHit>,
+) {
+    let title_highlights = query.title_highlights(path, &note.text);
+    let before = hits.len();
+    for found in query.matching_lines_after(path, &note.text, last_line, limit) {
+        hits.push(SearchHit {
+            path: path.to_owned(),
+            display_name: None,
+            offset: found.offset,
+            match_end: found.match_end,
+            line: found.line,
+            excerpt: note.text[found.range].to_string(),
+            highlights: found.highlights,
+            title_highlights: title_highlights.clone(),
+        });
+    }
+    if last_line == 0 && hits.len() == before {
+        // Any body match already produced a line hit. Metadata-only
+        // matches use the first line without running the query again.
+        hits.push(SearchHit {
+            path: path.to_owned(),
+            display_name: None,
+            offset: 0,
+            match_end: 0,
+            line: 1,
+            excerpt: note
+                .text
+                .chars()
+                .take_while(|ch| *ch != '\n')
+                .take(120)
+                .collect(),
+            highlights: vec![],
+            title_highlights,
+        });
     }
 }
 
@@ -270,6 +389,60 @@ mod cancellation_tests {
     use super::*;
     use crate::file_order::SortBy;
     use std::cell::Cell;
+
+    #[test]
+    fn cached_order_rechecks_matches_and_preserves_line_boundaries() {
+        let mut index = Index::default();
+        index.update_many([
+            ("a2.md".into(), "both\n中文\n中文\n中文".into()),
+            ("a10.md".into(), "both\nother".into()),
+            ("a1.md".into(), "both\n中文".into()),
+        ]);
+        for descending in [true, false] {
+            let order = index
+                .search_cursor(
+                    crate::search::Query::parse("both").unwrap(),
+                    SortBy::Name,
+                    descending,
+                    1,
+                    || false,
+                )
+                .unwrap()
+                .complete_order()
+                .unwrap();
+            for term in ["中文", "file:a", "absent"] {
+                let mut cursor = order.cursor(crate::search::Query::parse(term).unwrap());
+                let expected = index
+                    .search_limited(term, false, SortBy::Name, descending, 100)
+                    .unwrap();
+                let mut actual = vec![];
+                loop {
+                    let page = cursor.next_hits(2, || false).unwrap();
+                    if page.is_empty() {
+                        break;
+                    }
+                    actual.extend(page);
+                }
+                let positions = |items: Vec<SearchHit>| {
+                    items
+                        .into_iter()
+                        .map(|hit| (hit.path, hit.line, hit.offset, hit.excerpt, hit.highlights))
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(positions(actual), positions(expected));
+            }
+            let sparse = index
+                .search_cursor(
+                    crate::search::Query::parse("other").unwrap(),
+                    SortBy::Name,
+                    descending,
+                    200,
+                    || false,
+                )
+                .unwrap();
+            assert!(sparse.complete_order().is_none());
+        }
+    }
 
     #[test]
     fn obsolete_queries_stop_scanning_without_partial_hits() {

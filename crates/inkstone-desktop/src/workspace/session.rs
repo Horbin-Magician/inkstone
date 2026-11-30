@@ -255,7 +255,7 @@ impl Workspace {
         self.startup_pending = false;
         self.loading = true;
         self.recoveries_loading = false;
-        self.search_jobs.cancel();
+        self.search_jobs = Default::default();
         self.cancel_tree_name(cx);
         self.leave_folder_list(cx);
         self.ui.tree_active = None;

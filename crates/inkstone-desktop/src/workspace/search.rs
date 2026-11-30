@@ -4,8 +4,26 @@ use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
 
+struct SearchSnapshot {
+    base: std::sync::Weak<Index>,
+    revisions: Vec<(PathBuf, gpui::EntityId, u64)>,
+    overlay: Option<Arc<Index>>,
+    order: Option<(
+        inkstone_core::file_order::SortBy,
+        bool,
+        inkstone_core::index::SearchOrder,
+    )>,
+}
+
+struct NextPage {
+    cursor: inkstone_core::index::SearchCursor,
+    first: SearchHit,
+}
+
 #[derive(Default)]
 pub(super) struct Jobs {
+    snapshot: Option<SearchSnapshot>,
+    next_page: Option<NextPage>,
     wait: Option<Task<()>>,
     open_after: Option<AnyWindowHandle>,
     cancellation: Option<Arc<AtomicBool>>,
@@ -119,7 +137,11 @@ impl Workspace {
         self.run_search(cx);
     }
     pub(super) fn run_search(&mut self, cx: &mut Context<Self>) {
+        self.search_with_limit(false, cx);
+    }
+    fn search_with_limit(&mut self, load_more: bool, cx: &mut Context<Self>) {
         self.search_jobs.cancel();
+        let mut next_page = self.search_jobs.next_page.take().filter(|_| load_more);
         self.ui.search_drafts_changed = false;
         let previous_error = std::mem::take(&mut self.ui.search_error);
         self.notifications.clear_matching(&previous_error);
@@ -142,6 +164,7 @@ impl Workspace {
         if fulltext && !self.ui.quick_open {
             let signature = (query.clone(), case_sensitive, sort_by, descending);
             if self.ui.search_signature.as_ref() != Some(&signature) {
+                next_page = None;
                 self.ui.search_signature = Some(signature);
                 self.ui.search_limit = 200;
                 self.ui.search_has_more = false;
@@ -167,14 +190,44 @@ impl Workspace {
         };
         let index = self.index.clone();
         let mut seen = std::collections::HashSet::new();
-        let mut drafts: std::collections::BTreeMap<_, _> = self
+        let documents: Vec<_> = self
             .tabs
             .iter()
             .filter(|t| t.preview.is_none() && !t.path.as_os_str().is_empty())
             .filter(|t| seen.insert(t.save.editor.entity_id()))
             .filter(|t| !t.save.editor.read(cx).is_composing())
-            .map(|t| (t.path.clone(), t.save.text_snapshot(cx)))
             .collect();
+        let revisions = documents
+            .iter()
+            .map(|t| {
+                (
+                    t.path.clone(),
+                    t.save.editor.entity_id(),
+                    t.save.editor.read(cx).text_revision(),
+                )
+            })
+            .collect();
+        let base = Arc::downgrade(&index);
+        let cached = self
+            .search_jobs
+            .snapshot
+            .as_ref()
+            .filter(|s| s.base.ptr_eq(&base) && s.revisions == revisions);
+        let overlay = cached.and_then(|s| s.overlay.clone());
+        let mut order = cached
+            .and_then(|s| s.order.clone())
+            .filter(|(by, desc, _)| (*by, *desc) == (sort_by, descending));
+        let drafts = if cached.is_none() {
+            next_page = None;
+            documents
+                .into_iter()
+                .map(|t| (t.path.clone(), t.save.text_snapshot(cx)))
+                .collect()
+        } else {
+            std::collections::BTreeMap::new()
+        };
+        let append = next_page.is_some();
+        let displayed = if append { self.search_results.len() } else { 0 };
         let active = self
             .active
             .and_then(|i| self.tabs.get(i))
@@ -186,60 +239,87 @@ impl Workspace {
             if cancelled() {
                 return None;
             }
-            drafts.retain(|path, text| {
-                !cancelled()
-                    && index
+            let mut changes = drafts
+                .into_iter()
+                .take_while(|_| !cancelled())
+                .filter(|(path, text)| {
+                    index
                         .notes
                         .get(path)
                         .is_none_or(|n| n.text.as_str() != text.as_ref())
-            });
-            let mut index = index;
-            if !drafts.is_empty() {
-                let index = Arc::make_mut(&mut index);
-                index.update_many(
-                    drafts
-                        .into_iter()
-                        .take_while(|_| !cancelled())
-                        .map(|(path, text)| (path, text.to_string())),
-                );
-            }
+                })
+                .peekable();
+            let overlay = if changes.peek().is_some() {
+                let mut updated = (*index).clone();
+                updated.update_many(changes.map(|(path, text)| (path, text.to_string())));
+                Some(Arc::new(updated))
+            } else {
+                overlay
+            };
+            let index = overlay.as_ref().unwrap_or(&index);
             if cancelled() {
                 return None;
             }
             let backlinks = active.map(|p| index.backlinks(&p)).unwrap_or_default();
+            let mut continuation = None;
             let hits = if query.trim().is_empty() {
-                Some(vec![])
+                vec![]
             } else if let Some(parsed) = parsed {
-                index.search_parsed_cancellable(
-                    &parsed,
-                    sort_by,
-                    descending,
-                    limit.saturating_add(1),
+                let _span = inkstone_core::performance::span(
+                    inkstone_core::performance::Stage::FulltextSearch,
+                );
+                let (mut cursor, mut hits) = match next_page {
+                    Some(page) => (page.cursor, vec![page.first]),
+                    None => {
+                        let cursor = if let Some((_, _, sorted)) = &order {
+                            sorted.cursor(parsed)
+                        } else {
+                            let cursor = index
+                                .search_cursor(parsed, sort_by, descending, limit, cancelled)?;
+                            order = cursor
+                                .complete_order()
+                                .map(|sorted| (sort_by, descending, sorted));
+                            cursor
+                        };
+                        (cursor, vec![])
+                    }
+                };
+                let needed = limit.saturating_sub(displayed);
+                hits.extend(cursor.next_hits(
+                    needed.saturating_add(1).saturating_sub(hits.len()),
                     cancelled,
-                )
+                )?);
+                if hits.len() > needed {
+                    continuation = hits.pop().map(|first| NextPage { cursor, first });
+                }
+                hits
             } else {
-                index.filenames_cancellable(&query, cancelled)
+                index.filenames_cancellable(&query, cancelled)?
             };
-            let mut hits = hits?;
-            if cancelled() {
-                return None;
-            }
-            let more = fulltext && hits.len() > limit;
-            if more {
-                hits.truncate(limit);
-            }
-            Some((hits, backlinks, more))
+            let snapshot = SearchSnapshot {
+                base,
+                revisions,
+                overlay,
+                order,
+            };
+            (!cancelled()).then_some((hits, backlinks, continuation, snapshot))
         });
         cx.spawn(async move |this, cx| {
-            let Some((hits, backlinks, more)) = task.await else {
+            let Some((hits, backlinks, continuation, snapshot)) = task.await else {
                 return;
             };
             let open = this
                 .update(cx, |this, cx| {
                     if this.search_revision == revision && this.generation == generation {
-                        this.search_results = hits;
+                        this.search_jobs.snapshot = Some(snapshot);
+                        this.ui.search_has_more = continuation.is_some();
+                        this.search_jobs.next_page = continuation;
+                        if append {
+                            this.search_results.extend(hits);
+                        } else {
+                            this.search_results = hits;
+                        }
                         this.ui.search_loading = false;
-                        this.ui.search_has_more = more;
                         if this.backlinks != backlinks {
                             this.backlink_scroll.scroll_to_item(0, ScrollStrategy::Top);
                         }
@@ -268,7 +348,7 @@ impl Workspace {
             return;
         }
         self.ui.search_limit = self.ui.search_limit.saturating_add(200);
-        self.run_search(cx);
+        self.search_with_limit(true, cx);
         cx.notify();
     }
 }
@@ -305,6 +385,86 @@ mod tests {
                 assert_eq!(w.search_results[0].path, PathBuf::from("note.md"));
                 assert_eq!(w.search_results[0].excerpt, "draft text");
                 assert_eq!(w.index.notes[&PathBuf::from("note.md")].text, "saved text");
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn search_reuses_drafts_and_invalidates_pages_on_document_or_disk_changes(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let handle = cx.add_window(Workspace::new);
+        handle
+            .update(cx, |w, window, cx| {
+                Arc::make_mut(&mut w.index).update("draft.md".into(), "saved".into());
+                w.add_tab(
+                    "draft.md".into(),
+                    Some("hit draft\n".repeat(420)),
+                    false,
+                    window,
+                    cx,
+                );
+                w.fulltext = true;
+                w.search
+                    .update(cx, |s, cx| s.set_value("draft", window, cx));
+                w.run_search(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let overlay = handle
+            .update(cx, |w, window, cx| {
+                let overlay = w
+                    .search_jobs
+                    .snapshot
+                    .as_ref()
+                    .unwrap()
+                    .overlay
+                    .clone()
+                    .unwrap();
+                w.search.update(cx, |s, cx| s.set_value("hit", window, cx));
+                w.run_search(cx);
+                overlay
+            })
+            .unwrap();
+        cx.run_until_parked();
+        handle
+            .update(cx, |w, window, cx| {
+                assert!(Arc::ptr_eq(
+                    &overlay,
+                    w.search_jobs
+                        .snapshot
+                        .as_ref()
+                        .unwrap()
+                        .overlay
+                        .as_ref()
+                        .unwrap()
+                ));
+                w.tabs[0].save.editor.update(cx, |editor, cx| {
+                    editor.replace_all("hit revised\n".repeat(420), window, cx);
+                });
+                w.load_more_search(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        handle
+            .update(cx, |w, _, cx| {
+                assert_eq!(w.search_results.len(), 400);
+                assert!(
+                    w.search_results
+                        .iter()
+                        .all(|hit| hit.excerpt.contains("revised"))
+                );
+                Arc::make_mut(&mut w.index).update("a.md".into(), "hit external".into());
+                w.load_more_search(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        handle
+            .update(cx, |w, _, _| {
+                assert_eq!(w.search_results.len(), 421);
+                assert_eq!(w.search_results[0].excerpt, "hit external");
+                assert!(!w.ui.search_has_more);
             })
             .unwrap();
     }

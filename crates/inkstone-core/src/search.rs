@@ -447,6 +447,16 @@ impl Query {
     }
     /// Only terms from Boolean branches satisfied by the whole document may produce hits.
     pub fn matching_lines(&self, path: &Path, text: &str, limit: usize) -> Vec<LineMatch> {
+        self.matching_lines_after(path, text, 0, limit)
+    }
+
+    pub(crate) fn matching_lines_after(
+        &self,
+        path: &Path,
+        text: &str,
+        last_line: usize,
+        limit: usize,
+    ) -> Vec<LineMatch> {
         let patterns = self.patterns(path, text);
         if patterns.is_empty() || limit == 0 {
             return vec![];
@@ -478,6 +488,9 @@ impl Query {
             pattern.visit_ranges(text, |found| {
                 let offset = found.start;
                 let line = starts.partition_point(|start| *start <= offset) - 1;
+                if line < last_line {
+                    return true;
+                }
                 if matches.len() == limit
                     && matches
                         .last_key_value()

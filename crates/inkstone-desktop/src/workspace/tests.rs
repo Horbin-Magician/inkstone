@@ -2494,6 +2494,12 @@ fn search_loads_beyond_two_hundred_and_resets_for_new_query(cx: &mut TestAppCont
     handle
         .update(cx, |w, window, cx| {
             assert_eq!(w.search_results.len(), 450);
+            assert!(
+                w.search_results
+                    .iter()
+                    .enumerate()
+                    .all(|(i, hit)| hit.line == i + 1)
+            );
             assert!(!w.ui.search_has_more);
             w.search
                 .update(cx, |s, cx| s.set_value("missing", window, cx));
