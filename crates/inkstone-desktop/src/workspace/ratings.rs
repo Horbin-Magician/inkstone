@@ -195,6 +195,16 @@ mod tests {
                 })
                 .unwrap();
         }
+        let half_star = point(bounds.left() + px(6.), bounds.center().y);
+        for expected in ["0", "0.5"] {
+            visual.simulate_click(half_star, Modifiers::default());
+            visual.run_until_parked();
+            handle
+                .update(&mut visual, |w, _, cx| {
+                    assert_eq!(w.ui.property_value.read(cx).value().as_ref(), expected);
+                })
+                .unwrap();
+        }
         handle
             .update(&mut visual, |w, window, cx| {
                 w.save_property(window, cx);

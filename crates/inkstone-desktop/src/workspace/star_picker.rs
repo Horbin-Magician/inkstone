@@ -122,22 +122,23 @@ impl RenderOnce for StarPicker {
         let target = |units: u8| {
             let change = change.clone();
             let hover = hover.clone();
+            let preview = hover.clone();
             let focus = focus.clone();
             div()
                 .id(units as usize)
                 .h_full()
                 .cursor_pointer()
                 .tooltip(move |window, cx| {
-                    let label = if units == 0 {
-                        "清除评级".to_owned()
+                    let label = if units == value {
+                        "再次点击清除评级".to_owned()
                     } else {
                         format!("{} 星", f32::from(units) / 2.)
                     };
                     Tooltip::new(label).build(window, cx)
                 })
-                .on_mouse_move(move |_, _, cx| {
-                    if *hover.read(cx) != Some(units) {
-                        hover.update(cx, |v, cx| {
+                .on_hover(move |inside, _, cx| {
+                    if *inside {
+                        preview.update(cx, |v, cx| {
                             *v = Some(units);
                             cx.notify();
                         });
@@ -146,9 +147,11 @@ impl RenderOnce for StarPicker {
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     window.focus(&focus, cx);
-                    if units != value {
-                        change(units, window, cx);
-                    }
+                    hover.update(cx, |v, cx| {
+                        *v = None;
+                        cx.notify();
+                    });
+                    change(if units == value { 0 } else { units }, window, cx);
                 })
         };
         for star in 0..5 {
@@ -191,14 +194,6 @@ impl RenderOnce for StarPicker {
                     ),
             );
         }
-        row.child(
-            target(0)
-                .w(width)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(muted)
-                .when(value > 0, |s| s.child(super::ui::icon("x").size(px(12.)))),
-        )
+        row
     }
 }

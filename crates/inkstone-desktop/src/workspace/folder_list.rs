@@ -144,7 +144,7 @@ fn label(key: &str) -> &str {
 fn column_sizes(key: &str) -> (f32, f32) {
     match key {
         "year" => (80., 88.),
-        RATING => (140., 148.),
+        RATING => (120., 128.),
         "title" | "" => (128., 220.),
         _ => (96., 160.),
     }
@@ -212,6 +212,15 @@ impl FolderTable {
                 let _ = weak.update(cx, |workspace, cx| {
                     if let Err(error) = workspace.set_file_rating(&path, units, window, cx) {
                         workspace.notifications.publish(error.to_string());
+                    } else {
+                        // A second click can arrive before the metadata reload finishes.
+                        workspace
+                            .folder_metadata
+                            .rows
+                            .entry(path.clone())
+                            .or_default()
+                            .cells
+                            .insert(RATING.into(), (f32::from(units) / 2.).to_string());
                     }
                     cx.notify();
                 });
@@ -590,7 +599,9 @@ mod tests {
         for (cell, offset, pdf_rating) in [
             ("rating-cell-0", 65., None),
             ("rating-cell-1", 95., Some("5")),
-            ("rating-cell-1", 110., Some("0")),
+            ("rating-cell-1", 95., Some("0")),
+            ("rating-cell-1", 85., Some("4.5")),
+            ("rating-cell-1", 85., Some("0")),
         ] {
             visual.run_until_parked();
             visual.update(|window, cx| window.draw(cx).clear(cx));
