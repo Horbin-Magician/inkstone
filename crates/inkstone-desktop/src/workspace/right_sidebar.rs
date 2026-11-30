@@ -676,54 +676,66 @@ impl Workspace {
                             .iter()
                             .map(|p| (p.name.as_str(), p.value.as_str()))
                             .chain(default_rating.then_some((RATING, "0")));
+                        let wide = self.ui.prefs.right_width >= 300.;
+                        let file = if folder_list {
+                            selected_file.as_ref()
+                        } else {
+                            tab_path.as_ref()
+                        };
                         s.child(
                             div()
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .min_h(px(30.))
+                                .min_h(px(32.))
                                 .mb_2()
-                                .border_b_1()
-                                .border_color(colors.border)
-                                .child(
-                                    div()
-                                        .text_size(px(MIN_UI_FONT_SIZE))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child("文件属性"),
-                                )
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child("文件属性"))
                                 .when(can_edit_properties, |header| {
                                     header.child(
-                                        tool("new-property", "plus", "添加文件属性").on_click(
-                                            cx.listener(|this, _, w, cx| {
+                                        Button::new("new-property")
+                                            .accessibility_id("new-property")
+                                            .ghost()
+                                            .compact()
+                                            .icon(icon("plus"))
+                                            .label("添加")
+                                            .accessibility_label("添加文件属性")
+                                            .tooltip("添加文件属性")
+                                            .on_click(cx.listener(|this, _, w, cx| {
                                                 this.edit_property("", "", w, cx)
-                                            }),
-                                        ),
+                                            })),
                                     )
                                 }),
                         )
-                        .children(selected_file.as_ref().map(|path| {
+                        .children(file.filter(|_| !no_file).map(|path| {
                             div()
+                                .id("property-file")
                                 .debug_selector(|| "selected-file-info".into())
                                 .flex()
-                                .flex_col()
-                                .gap_1()
+                                .items_center()
+                                .gap_2()
                                 .px_2()
                                 .py_2()
+                                .mb_2()
+                                .border_b_1()
+                                .border_color(colors.border)
                                 .text_size(px(MIN_UI_FONT_SIZE))
+                                .text_color(colors.muted)
+                                .child(icon("file").size(px(16.)))
                                 .child(
-                                    div().font_weight(FontWeight::SEMIBOLD).child(
+                                    div().min_w_0().truncate().child(
                                         path.file_name()
                                             .unwrap_or_default()
                                             .to_string_lossy()
                                             .into_owned(),
                                     ),
                                 )
-                                .child(
-                                    div()
-                                        .text_color(colors.muted)
-                                        .overflow_hidden()
-                                        .child(format!("路径：{}", path.display())),
-                                )
+                                .tooltip({
+                                    let path = path.display().to_string();
+                                    move |w, cx| {
+                                        gpui_component::tooltip::Tooltip::new(path.clone())
+                                            .build(w, cx)
+                                    }
+                                })
                         }))
                         .children(
                             property_error
@@ -770,26 +782,12 @@ impl Workspace {
                                     inkstone_core::properties::Kind::List => "list",
                                     _ => "text",
                                 };
-                                let display =
-                                    match serde_json::from_str::<serde_json::Value>(&value) {
-                                        Ok(serde_json::Value::String(text)) => text,
-                                        Ok(serde_json::Value::Null) => String::new(),
-                                        Ok(serde_json::Value::Array(items)) => items
-                                            .iter()
-                                            .map(|item| {
-                                                item.as_str()
-                                                    .map(str::to_owned)
-                                                    .unwrap_or_else(|| item.to_string())
-                                            })
-                                            .collect::<Vec<_>>()
-                                            .join(", "),
-                                        _ => value.clone(),
-                                    };
+                                let display = property_value_view(&name, &value, colors);
                                 let row = div()
                                     .id(("property", i))
                                     .debug_selector(move || format!("property-row-{i}"))
                                     .flex()
-                                    .flex_col()
+                                    .when(!wide, |r| r.flex_col())
                                     .gap_1()
                                     .px_2()
                                     .py_2()
@@ -798,11 +796,12 @@ impl Workspace {
                                     .child(
                                         div()
                                             .flex()
-                                            .items_center()
+                                            .items_start()
                                             .gap_2()
+                                            .when(wide, |label| label.w(px(104.)).flex_shrink_0())
                                             .text_color(colors.muted)
-                                            .child(icon(symbol).size(px(14.)))
-                                            .child(div().min_w_0().truncate().child(
+                                            .child(icon(symbol).size(px(14.)).mt(px(3.)))
+                                            .child(div().min_w_0().whitespace_normal().child(
                                                 if name == RATING {
                                                     "评级".to_owned()
                                                 } else {
@@ -812,21 +811,11 @@ impl Workspace {
                                     )
                                     .child(
                                         div()
-                                            .pl(px(22.))
                                             .min_w_0()
                                             .overflow_hidden()
-                                            .text_color(if display.is_empty() {
-                                                colors.muted
-                                            } else {
-                                                colors.foreground
-                                            })
-                                            .child(if display.is_empty() {
-                                                "未填写".to_owned()
-                                            } else if name == RATING {
-                                                format!("{display} 星")
-                                            } else {
-                                                display
-                                            }),
+                                            .when(wide, |v| v.flex_1())
+                                            .when(!wide, |v| v.pl(px(22.)))
+                                            .child(display),
                                     );
                                 if !can_edit_properties {
                                     return row.into_any_element();
@@ -886,6 +875,51 @@ impl Workspace {
             )
             .into_any_element()
     }
+}
+
+fn property_value_view(name: &str, value: &str, colors: crate::theme::Palette) -> AnyElement {
+    use serde_json::Value;
+    let text = match serde_json::from_str::<Value>(value) {
+        Ok(Value::Array(items)) if !items.is_empty() => {
+            return div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .children(items.into_iter().map(|item| {
+                    let label = match item {
+                        Value::String(text) => text,
+                        other => other.to_string(),
+                    };
+                    div()
+                        .max_w_full()
+                        .px_2()
+                        .rounded(px(5.))
+                        .bg(colors.subtle_bg)
+                        .whitespace_normal()
+                        .child(label)
+                }))
+                .into_any_element();
+        }
+        Ok(Value::Null | Value::Array(_)) => String::new(),
+        Ok(Value::Bool(checked)) => if checked { "已勾选" } else { "未勾选" }.to_owned(),
+        Ok(Value::String(text)) => text,
+        _ => value.to_owned(),
+    };
+    div()
+        .whitespace_normal()
+        .text_color(if text.is_empty() {
+            colors.muted
+        } else {
+            colors.foreground
+        })
+        .child(if text.is_empty() {
+            "未填写".to_owned()
+        } else if name == RATING {
+            format!("{text} 星")
+        } else {
+            text
+        })
+        .into_any_element()
 }
 
 fn outline_rows(
@@ -956,7 +990,7 @@ mod outline_tests {
     use core::prelude::v1::test;
 
     #[gpui::test]
-    fn property_values_wrap_inside_a_narrow_sidebar(cx: &mut TestAppContext) {
+    fn property_rows_wrap_and_compact_on_resize(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let handle = cx.add_window(Workspace::new);
         handle
@@ -989,6 +1023,20 @@ mod outline_tests {
         assert!(summary.size.height > status.size.height);
         assert!(summary.bottom() <= status.top());
         assert!(summary.left() >= panel.left() && summary.right() <= panel.right());
+
+        handle
+            .update(&mut visual, |w, _, cx| {
+                w.ui.prefs.right_width = 400.;
+                cx.notify();
+            })
+            .unwrap();
+        visual.run_until_parked();
+        for _ in 0..2 {
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let wide_status = visual.debug_bounds("property-row-1").unwrap();
+        assert!(wide_status.size.height < status.size.height);
+        assert!(wide_status.size.width > status.size.width);
     }
 
     #[gpui::test]

@@ -1,5 +1,5 @@
 //! Inline editing controls for the properties sidebar.
-use super::ui::icon;
+use super::ui::{icon, tool};
 use super::*;
 use crate::theme::MIN_UI_FONT_SIZE;
 use gpui_component::date_picker::DatePicker;
@@ -8,6 +8,9 @@ use gpui_component::{Disableable, button::*};
 
 impl Workspace {
     pub(super) fn inline_property_editor(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = crate::theme::palette(self.ui.prefs.light);
+        let kind = self.effective_property_kind(cx);
+        let key = self.ui.property_key.read(cx).value();
         div()
             .id("inline-property-editor")
             .debug_selector(|| "inline-property-editor".into())
@@ -15,7 +18,7 @@ impl Workspace {
             .when(
                 !self.ui.property_details
                     && !matches!(
-                        self.effective_property_kind(cx),
+                        kind,
                         inkstone_core::properties::Kind::Date
                             | inkstone_core::properties::Kind::DateTime
                     ),
@@ -38,34 +41,65 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_2()
-            .py_2()
+            .p_2()
+            .my_1()
+            .rounded(px(8.))
+            .bg(colors.surface)
+            .border_1()
+            .border_color(colors.border)
             .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .whitespace_normal()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(if self.ui.property_details {
+                                "属性设置".into()
+                            } else if key.as_ref() == inkstone_core::properties::RATING {
+                                "评级".into()
+                            } else {
+                                key.clone()
+                            }),
+                    )
+                    .when(!self.ui.property_details, |bar| {
+                        bar.child(
+                            tool("property-settings", "settings", "编辑属性名和类型").on_click(
+                                cx.listener(|this, _, w, cx| {
+                                    this.ui.property_details = true;
+                                    this.ui.property_key.update(cx, |s, cx| s.focus(w, cx));
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                    })
+                    .child(
+                        Button::new("finish-property")
+                            .compact()
+                            .ghost()
+                            .label("完成")
+                            .text_color(colors.accent)
+                            .on_click(cx.listener(|this, _, w, cx| this.save_property(w, cx))),
+                    ),
+            )
             .when(self.ui.property_details, |s| {
                 s.child(Input::new(&self.ui.property_key))
-            })
-            .when(!self.ui.property_details, |s| {
-                let key = self.ui.property_key.read(cx).value();
-                s.child(
-                    div()
-                        .text_color(crate::theme::palette(self.ui.prefs.light).muted)
-                        .child(if key.as_ref() == inkstone_core::properties::RATING {
-                            "评级".into()
-                        } else {
-                            key
-                        }),
-                )
+                    .child(self.property_type_control(cx))
             })
             .when(
                 matches!(
-                    self.effective_property_kind(cx),
+                    kind,
                     inkstone_core::properties::Kind::Date
                         | inkstone_core::properties::Kind::DateTime
                 ),
                 |s| {
-                    let i = usize::from(
-                        self.effective_property_kind(cx)
-                            == inkstone_core::properties::Kind::DateTime,
-                    );
+                    let i = usize::from(kind == inkstone_core::properties::Kind::DateTime);
                     s.child(
                         DatePicker::new(&self.ui.property_dates[i])
                             .placeholder("选择日期")
@@ -75,16 +109,14 @@ impl Workspace {
             )
             .when(
                 !matches!(
-                    self.effective_property_kind(cx),
+                    kind,
                     inkstone_core::properties::Kind::Checkbox
                         | inkstone_core::properties::Kind::List
                         | inkstone_core::properties::Kind::Date
                         | inkstone_core::properties::Kind::DateTime
                 ),
                 |s| {
-                    if self.ui.property_key.read(cx).value().as_ref()
-                        != inkstone_core::properties::RATING
-                    {
+                    if key.as_ref() != inkstone_core::properties::RATING {
                         return s.child(Input::new(&self.ui.property_value));
                     }
                     let units = inkstone_core::properties::rating_units(
@@ -114,10 +146,9 @@ impl Workspace {
                     ))
                 },
             )
-            .when(
-                self.effective_property_kind(cx) == inkstone_core::properties::Kind::List,
-                |s| s.child(self.property_list_control(cx)),
-            )
+            .when(kind == inkstone_core::properties::Kind::List, |s| {
+                s.child(self.property_list_control(cx))
+            })
             .when(!self.ui.property_error.is_empty(), |s| {
                 s.child(
                     div()
@@ -127,25 +158,19 @@ impl Workspace {
                         .child(self.ui.property_error.clone()),
                 )
             })
-            .when(self.ui.property_details, |s| {
-                s.child(self.property_type_control(cx))
+            .when(kind == inkstone_core::properties::Kind::Checkbox, |s| {
+                s.child(
+                    super::settings_ui::setting_switch("property-checkbox")
+                        .accessibility_label(self.ui.property_key.read(cx).value().to_string())
+                        .checked(self.ui.property_value.read(cx).value().as_ref() == "true")
+                        .on_click(cx.listener(|this, checked: &bool, w, cx| {
+                            this.ui
+                                .property_value
+                                .update(cx, |s, cx| s.set_value(checked.to_string(), w, cx));
+                            this.autosave_property(w, cx);
+                        })),
+                )
             })
-            .when(
-                self.effective_property_kind(cx) == inkstone_core::properties::Kind::Checkbox,
-                |s| {
-                    s.child(
-                        super::settings_ui::setting_switch("property-checkbox")
-                            .accessibility_label(self.ui.property_key.read(cx).value().to_string())
-                            .checked(self.ui.property_value.read(cx).value().as_ref() == "true")
-                            .on_click(cx.listener(|this, checked: &bool, w, cx| {
-                                this.ui
-                                    .property_value
-                                    .update(cx, |s, cx| s.set_value(checked.to_string(), w, cx));
-                                this.autosave_property(w, cx);
-                            })),
-                    )
-                },
-            )
             .into_any_element()
     }
 
@@ -212,10 +237,12 @@ impl Workspace {
         div()
             .flex()
             .items_center()
-            .gap_3()
-            .child("属性类型")
+            .justify_between()
+            .text_color(crate::theme::palette(self.ui.prefs.light).muted)
+            .child("类型")
             .child(
                 Button::new("property-type")
+                    .compact()
                     .label(kind.label())
                     .disabled(reserved)
                     .dropdown_menu(move |mut menu, _, _| {

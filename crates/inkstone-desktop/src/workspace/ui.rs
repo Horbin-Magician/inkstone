@@ -344,9 +344,7 @@ impl UiState {
         window.focus(&workspace_focus, cx);
         let property_key =
             cx.new(|cx| InputState::new(window, cx).placeholder("属性名，如 aliases、status"));
-        let property_value = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("属性值；列表用逗号分隔，项目内含逗号时加引号")
-        });
+        let property_value = cx.new(|cx| InputState::new(window, cx).placeholder("输入属性值"));
         let command = cx.new(|cx| InputState::new(window, cx).placeholder("选择命令…"));
         let recovery_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("搜索文件名或原路径…"));
