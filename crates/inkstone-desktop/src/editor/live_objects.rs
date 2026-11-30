@@ -81,7 +81,7 @@ impl EditorPane {
                                 previous.width,
                                 previous.height,
                                 (reuse_geometry && same_raster)
-                                    .then_some(previous.graphic.clone())
+                                    .then_some(previous.graphic)
                                     .flatten(),
                             )
                         } else {
@@ -379,18 +379,17 @@ impl EditorPane {
         let Some(permit) = service.begin(kind, &source, light, font, dpi) else {
             return;
         };
-        let service = service.clone();
         self.graphic_tasks.push(cx.spawn(async move |this, cx| {
-            let prepared = cx
-                .background_executor()
+            cx.background_executor()
                 .spawn({
                     let source = source.clone();
-                    async move { service.prepare(kind, &source, light, font, dpi) }
+                    async move {
+                        let _ = service.prepare(kind, &source, light, font, dpi);
+                    }
                 })
                 .await;
             drop(permit);
             let _ = this.update(cx, |this, cx| {
-                let _ = prepared;
                 this.attach_raster(kind, &source, cx);
                 // A full batch may have left more visible formulas waiting.
                 this.refresh_visible_graphics(cx);

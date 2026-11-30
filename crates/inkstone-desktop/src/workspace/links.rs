@@ -81,7 +81,7 @@ impl Workspace {
                     .is_some_and(|e| !e.eq_ignore_ascii_case("md"))
             {
                 let reference = inkstone_core::rendering::Reference {
-                    from: from.clone(),
+                    from,
                     target: href.into(),
                     wiki: false,
                 };

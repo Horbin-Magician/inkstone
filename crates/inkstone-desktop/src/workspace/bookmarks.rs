@@ -389,8 +389,8 @@ mod tests {
                         id: "target".into(),
                     },
                 };
-                w.toggle_anchor_bookmark(heading.clone(), cx);
-                w.toggle_anchor_bookmark(block.clone(), cx);
+                w.toggle_anchor_bookmark(heading, cx);
+                w.toggle_anchor_bookmark(block, cx);
             })
             .unwrap();
         cx.run_until_parked();

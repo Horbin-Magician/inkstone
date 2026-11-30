@@ -508,7 +508,7 @@ impl Reader {
     fn goto_match(&mut self) {
         if let Some(hit) = self.hits.get(self.current).cloned() {
             self.navigate(hit.page);
-            self.reveal = Some(hit.bytes.clone());
+            self.reveal = Some(hit.bytes);
         }
     }
 

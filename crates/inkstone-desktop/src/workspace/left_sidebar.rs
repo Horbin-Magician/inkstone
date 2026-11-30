@@ -406,7 +406,7 @@ impl Workspace {
                         .child(
                             div()
                                 .id(("tree-name", i))
-                                .debug_selector(move || selector.clone())
+                                .debug_selector(move || selector)
                                 .flex_1()
                                 .min_w_0()
                                 .when(selected, |s| {

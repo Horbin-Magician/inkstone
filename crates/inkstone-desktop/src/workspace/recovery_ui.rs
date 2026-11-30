@@ -368,7 +368,7 @@ impl Workspace {
         let full_path = path.to_string_lossy().to_string();
         div()
             .id(SharedString::from(id.clone()))
-            .debug_selector(move || id.clone())
+            .debug_selector(move || id)
             .flex()
             .items_center()
             .gap(px(12.))
@@ -408,7 +408,7 @@ impl Workspace {
                         .truncate(),
                     )
                     .child(
-                        label("file-path", full_path.clone())
+                        label("file-path", full_path)
                             .text_sm()
                             .text_color(palette.muted)
                             .truncate(),

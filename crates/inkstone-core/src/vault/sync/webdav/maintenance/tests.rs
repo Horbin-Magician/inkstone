@@ -160,7 +160,7 @@ fn maintenance_rejects_failed_publication_readback_and_generation_overflow() -> 
         generation: Some(1),
         ..before.clone()
     };
-    for (confirmed, etag) in [(before.clone(), "after"), (after.clone(), "before")] {
+    for (confirmed, etag) in [(before.clone(), "after"), (after, "before")] {
         let (remote, task) = server(vec![
             grant(body()),
             reply(404),

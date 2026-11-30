@@ -420,7 +420,7 @@ mod tests {
         spans(source)
             .into_iter()
             .filter(|span| span.kind == kind)
-            .map(|span| &source[span.content.clone()])
+            .map(|span| &source[span.content])
             .collect()
     }
 
