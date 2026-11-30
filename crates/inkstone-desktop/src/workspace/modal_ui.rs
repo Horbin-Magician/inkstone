@@ -398,7 +398,45 @@ impl Workspace {
                             inkstone_core::properties::Kind::Checkbox
                                 | inkstone_core::properties::Kind::List
                         ),
-                        |s| s.child(Input::new(&self.ui.property_value)),
+                        |s| {
+                            if self.ui.property_key.read(cx).value().as_ref()
+                                != inkstone_core::properties::RATING
+                            {
+                                return s.child(Input::new(&self.ui.property_value));
+                            }
+                            let units = inkstone_core::properties::rating_units(
+                                &self.ui.property_value.read(cx).value(),
+                            )
+                            .unwrap_or(0);
+                            let weak = cx.weak_entity();
+                            s.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(star_picker::StarPicker::new(
+                                        "property-stars",
+                                        units,
+                                        26.,
+                                        move |value, window, cx| {
+                                            let _ = weak.update(cx, |this, cx| {
+                                                this.ui.property_value.update(cx, |input, cx| {
+                                                    input.set_value(
+                                                        (f32::from(value) / 2.).to_string(),
+                                                        window,
+                                                        cx,
+                                                    )
+                                                });
+                                                this.ui.property_error.clear();
+                                                cx.notify();
+                                            });
+                                        },
+                                    ))
+                                    .child(
+                                        div().w(px(72.)).child(Input::new(&self.ui.property_value)),
+                                    ),
+                            )
+                        },
                     )
                     .when(
                         self.effective_property_kind(cx) == inkstone_core::properties::Kind::List,

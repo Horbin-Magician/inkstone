@@ -24,6 +24,7 @@ mod search;
 mod session;
 mod settings_save;
 mod settings_ui;
+pub(crate) mod star_picker;
 mod tabs;
 #[cfg(test)]
 mod tests;

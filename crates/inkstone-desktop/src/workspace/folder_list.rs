@@ -1,8 +1,7 @@
 //! Configurable columns for the expanded folder view.
 use super::*;
 use gpui_component::{
-    button::Button,
-    menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
+    menu::{ContextMenuExt, PopupMenuItem},
     table::{Column, DataTable, TableDelegate, TableEvent, TableState},
 };
 use inkstone_core::properties::{RATING, rating_units};
@@ -39,6 +38,14 @@ fn display_value(value: serde_json::Value) -> String {
 }
 
 impl Metadata {
+    pub(super) fn invalidate_properties(&mut self) {
+        self.index = Default::default();
+    }
+
+    pub(super) fn clear_table(&mut self) {
+        self.table = None;
+    }
+
     fn load(
         files: &[PathBuf],
         index: Arc<Index>,
@@ -136,7 +143,8 @@ fn label(key: &str) -> &str {
 
 fn column_sizes(key: &str) -> (f32, f32) {
     match key {
-        "year" | RATING => (80., 88.),
+        "year" => (80., 88.),
+        RATING => (140., 148.),
         "title" | "" => (128., 220.),
         _ => (96., 160.),
     }
@@ -196,40 +204,24 @@ impl FolderTable {
         }
         .unwrap_or(0);
         let weak = self.workspace.clone();
-        let stars = |units: u8| format!("{} 星", f32::from(units) / 2.);
-        let button = Button::new(SharedString::from(format!(
-            "file-rating:{}",
-            path.display()
-        )))
-        .compact()
-        .label(stars(rating))
-        .tooltip("设置文件评级")
-        .dropdown_menu(move |mut menu, _, _| {
-            for units in 0..=10 {
-                let weak = weak.clone();
-                let path = path.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(stars(units))
-                        .checked(units == rating)
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |workspace, cx| {
-                                if let Err(error) =
-                                    workspace.set_file_rating(&path, units, window, cx)
-                                {
-                                    workspace.notifications.publish(error.to_string());
-                                }
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-            menu.scrollable(true)
-        });
+        let picker = star_picker::StarPicker::new(
+            format!("file-rating:{}", path.display()),
+            rating,
+            20.,
+            move |units, window, cx| {
+                let _ = weak.update(cx, |workspace, cx| {
+                    if let Err(error) = workspace.set_file_rating(&path, units, window, cx) {
+                        workspace.notifications.publish(error.to_string());
+                    }
+                    cx.notify();
+                });
+            },
+        );
         div()
             .id(("rating-cell", row))
             .debug_selector(move || format!("rating-cell-{row}"))
             .on_click(|_, _, cx| cx.stop_propagation())
-            .child(button)
+            .child(picker)
             .into_any_element()
     }
 
@@ -505,7 +497,11 @@ impl Workspace {
             .ptr_eq(&Arc::downgrade(&self.index))
             && let Some(vault) = self.vault.clone()
         {
-            self.folder_metadata = Metadata::load(&self.tree_files, self.index.clone(), vault, cx);
+            let mut next = Metadata::load(&self.tree_files, self.index.clone(), vault, cx);
+            next.table = self.folder_metadata.table.take();
+            next.rows = std::mem::take(&mut self.folder_metadata.rows);
+            next.keys = std::mem::take(&mut self.folder_metadata.keys);
+            self.folder_metadata = next;
         }
         if self
             .folder_metadata
@@ -573,6 +569,7 @@ mod tests {
     #[gpui::test]
     fn folder_ratings_persist_half_stars_and_clear_independently(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
+        cx.update(star_picker::init);
         let root = tempfile::tempdir().unwrap();
         fs::write(root.path().join("a.md"), "正文").unwrap();
         fs::write(root.path().join("b.pdf"), "").unwrap();
@@ -590,23 +587,18 @@ mod tests {
             .unwrap();
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.simulate_resize(size(px(1400.), px(800.)));
-        let click = |selector: &'static str, visual: &mut VisualTestContext| {
+        for (cell, offset, pdf_rating) in [
+            ("rating-cell-0", 65., None),
+            ("rating-cell-1", 95., Some("5")),
+            ("rating-cell-1", 110., Some("0")),
+        ] {
             visual.run_until_parked();
             visual.update(|window, cx| window.draw(cx).clear(cx));
-            let bounds = visual.debug_bounds(selector).unwrap();
-            // Buttons align with the leading edge of the cell.
+            let bounds = visual.debug_bounds(cell).unwrap();
             visual.simulate_click(
-                point(bounds.left() + px(12.), bounds.center().y),
+                point(bounds.left() + px(offset), bounds.center().y),
                 Modifiers::default(),
             );
-        };
-        for (cell, item, pdf_rating) in [
-            ("rating-cell-0", "popup-menu-item-Integer(7)", None),
-            ("rating-cell-1", "popup-menu-item-Integer(10)", Some("5")),
-            ("rating-cell-1", "popup-menu-item-Integer(0)", Some("0")),
-        ] {
-            click(cell, &mut visual);
-            click(item, &mut visual);
             visual.run_until_parked();
             assert_eq!(
                 fs::read_to_string(root.path().join("a.md")).unwrap(),
@@ -621,6 +613,16 @@ mod tests {
                     .find(|p| p.name == RATING)
                     .map(|p| p.value.as_str()),
                 pdf_rating
+            );
+        }
+        for (key, expected) in [("right", "0.5"), ("right", "1")] {
+            visual.simulate_keystrokes(key);
+            visual.run_until_parked();
+            let attachment =
+                attachment_properties::AttachmentProperties::open(&root.path().join("b.pdf"));
+            assert_eq!(
+                attachment.text().unwrap(),
+                format!("---\nrating: {expected}\n---\n")
             );
         }
     }

@@ -98,7 +98,7 @@ impl Workspace {
                     for tab in self.tabs.iter_mut().filter(|tab| tab.path == path) {
                         tab.attachment_properties = Some(properties.clone());
                     }
-                    self.folder_metadata = Default::default();
+                    self.folder_metadata.invalidate_properties();
                 }
             }
         }
@@ -145,6 +145,67 @@ mod tests {
                 assert_eq!(
                     editor.read(cx).value().as_ref(),
                     "---\nrating: 4.5\n---\n草稿"
+                );
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn property_stars_support_half_steps_and_keyboard_before_saving(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(star_picker::init);
+        let handle = cx.add_window(Workspace::new);
+        handle
+            .update(cx, |w, window, cx| {
+                w.add_tab("note.md".into(), Some("正文".into()), false, window, cx);
+                w.edit_property(RATING, "0", window, cx);
+            })
+            .unwrap();
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = visual.debug_bounds("property-stars").unwrap();
+        visual.simulate_click(
+            point(bounds.left() + px(58.), bounds.center().y),
+            Modifiers::default(),
+        );
+        for (key, expected) in [
+            (None, "2.5"),
+            (Some("right"), "3"),
+            (Some("end"), "5"),
+            (Some("home"), "0"),
+            (Some("up"), "0.5"),
+        ] {
+            if let Some(key) = key {
+                visual.simulate_keystrokes(key);
+            }
+            visual.run_until_parked();
+            handle
+                .update(&mut visual, |w, _, cx| {
+                    assert_eq!(w.ui.property_value.read(cx).value().as_ref(), expected);
+                    assert_eq!(
+                        w.current_pane()
+                            .unwrap()
+                            .read(cx)
+                            .editor
+                            .read(cx)
+                            .value()
+                            .as_ref(),
+                        "正文"
+                    );
+                })
+                .unwrap();
+        }
+        handle
+            .update(&mut visual, |w, window, cx| {
+                w.save_property(window, cx);
+                assert!(
+                    w.current_pane()
+                        .unwrap()
+                        .read(cx)
+                        .editor
+                        .read(cx)
+                        .value()
+                        .contains("rating: 0.5")
                 );
             })
             .unwrap();

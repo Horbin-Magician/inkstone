@@ -1027,6 +1027,8 @@ impl Workspace {
                 });
                 files.insert(parent.to_owned(), children);
             }
+            let folder = self.ui.tree_active.clone().unwrap_or_default();
+            let previous_rows = files.remove(&folder);
             files.clear();
             collect_files(&mut items, std::path::Path::new(""), files, creating);
             let by = self.ui.prefs.sort_by;
@@ -1054,6 +1056,9 @@ impl Workspace {
                 )
             });
             files.insert(PathBuf::new(), all_files);
+            if previous_rows.as_ref() != files.get(&folder) {
+                self.folder_metadata.clear_table();
+            }
             if self
                 .ui
                 .tree_active
