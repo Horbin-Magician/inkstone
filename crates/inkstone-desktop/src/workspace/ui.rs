@@ -369,21 +369,16 @@ impl UiState {
             window,
             |this, _, event: &InputEvent, w, cx| {
                 if this.ui.property_row.is_some() {
-                    match event {
-                        InputEvent::Change
-                            if !this
-                                .ui
-                                .property_list_entry
-                                .update(cx, |s, cx| s.marked_text_range(w, cx).is_some()) =>
-                        {
-                            this.autosave_property(w, cx)
-                        }
-                        InputEvent::PressEnter { .. } => {
-                            if this.add_property_list_item(w, cx) {
-                                this.autosave_property(w, cx);
-                            }
-                        }
-                        _ => (),
+                    let changed = match event {
+                        InputEvent::Change => !this
+                            .ui
+                            .property_list_entry
+                            .update(cx, |s, cx| s.marked_text_range(w, cx).is_some()),
+                        InputEvent::PressEnter { .. } => this.add_property_list_item(w, cx),
+                        _ => false,
+                    };
+                    if changed {
+                        this.autosave_property(w, cx);
                     }
                 }
             },
