@@ -1,7 +1,11 @@
 //! Read-only image tabs, with cursor-anchored wheel zoom and drag panning.
 use super::ui::tool;
 use super::*;
+use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
+use image::ImageEncoder;
 use std::cell::Cell;
+use std::io::Write;
+use std::path::Path;
 use std::rc::Rc;
 
 pub(super) struct Preview {
@@ -30,6 +34,168 @@ pub(super) fn source(vault: Option<&Vault>, path: &std::path::Path) -> Option<Im
                 .map_or_else(|| path.to_path_buf(), |v| v.root.join(path))
                 .into()
         })
+}
+
+#[derive(Clone)]
+enum PreviewPixels {
+    Rendered(Arc<RenderImage>),
+    Encoded(Arc<Image>),
+}
+
+impl PreviewPixels {
+    fn image(&self) -> anyhow::Result<Arc<Image>> {
+        let frame = match self {
+            Self::Encoded(image) => return Ok(image.clone()),
+            Self::Rendered(frame) => frame,
+        };
+        let mut rgba = frame
+            .as_bytes(0)
+            .ok_or_else(|| anyhow::anyhow!("图片没有可用的帧"))?
+            .to_vec();
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        let size = frame.size(0);
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png).write_image(
+            &rgba,
+            i32::from(size.width) as u32,
+            i32::from(size.height) as u32,
+            image::ExtendedColorType::Rgba8,
+        )?;
+        Ok(Arc::new(Image::from_bytes(ImageFormat::Png, png)))
+    }
+}
+
+#[derive(Clone)]
+enum SaveImage {
+    File(Arc<Path>),
+    Pixels(PreviewPixels),
+}
+
+impl SaveImage {
+    fn prompt(&self, window: &mut Window, cx: &mut App) {
+        let default_path = match self {
+            Self::File(path) => path.to_path_buf(),
+            Self::Pixels(PreviewPixels::Encoded(image)) => {
+                format!("图片.{}", image.format().extension()).into()
+            }
+            Self::Pixels(_) => "图片.png".into(),
+        };
+        let dialog = cx.prompt_for_new_path(
+            default_path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+            default_path.file_name().and_then(|name| name.to_str()),
+        );
+        let source = self.clone();
+        window
+            .spawn(cx, async move |cx| {
+                let result: anyhow::Result<()> = async {
+                    if let Some(destination) = dialog.await?? {
+                        cx.background_executor()
+                            .spawn(async move { source.write(&destination) })
+                            .await?;
+                    }
+                    Ok(())
+                }
+                .await;
+                if let Err(error) = result {
+                    let _ = cx.update(|window, cx| report_error(error, window, cx));
+                }
+            })
+            .detach();
+    }
+
+    fn write(&self, destination: &Path) -> anyhow::Result<()> {
+        let mut output =
+            tempfile::NamedTempFile::new_in(destination.parent().unwrap_or(Path::new(".")))?;
+        match self {
+            Self::File(path) => {
+                std::io::copy(&mut std::fs::File::open(path)?, &mut output)?;
+            }
+            Self::Pixels(pixels) => output.write_all(pixels.image()?.bytes())?,
+        }
+        output.persist(destination)?;
+        Ok(())
+    }
+}
+
+fn report_error(error: anyhow::Error, window: &mut Window, cx: &mut App) {
+    let _ = window.prompt(
+        PromptLevel::Warning,
+        "图片操作失败",
+        Some(&error.to_string()),
+        &["好"],
+        cx,
+    );
+}
+
+fn preview_pixels(
+    source: &ImageSource,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<PreviewPixels> {
+    match source {
+        ImageSource::Render(image) => Some(PreviewPixels::Rendered(image.clone())),
+        ImageSource::Image(image) => Some(PreviewPixels::Encoded(image.clone())),
+        ImageSource::Resource(resource) => window
+            .use_asset::<ImgResourceLoader>(resource, cx)
+            .and_then(Result::ok)
+            .map(PreviewPixels::Rendered),
+        ImageSource::Custom(load) => load(window, cx)
+            .and_then(Result::ok)
+            .map(PreviewPixels::Rendered),
+    }
+}
+
+fn image_menu(source: &ImageSource, pixels: Option<PreviewPixels>, menu: PopupMenu) -> PopupMenu {
+    let save = match source {
+        ImageSource::Resource(Resource::Path(path)) => Some(SaveImage::File(path.clone())),
+        _ => pixels.clone().map(SaveImage::Pixels),
+    };
+    let copy = pixels;
+    let mut menu = menu.item(
+        PopupMenuItem::new("复制图片")
+            .disabled(copy.is_none())
+            .on_click(move |_, window, cx| {
+                let Some(copy) = copy.clone() else { return };
+                window
+                    .spawn(cx, async move |cx| {
+                        let result = cx
+                            .background_executor()
+                            .spawn(async move { copy.image() })
+                            .await;
+                        let _ = cx.update(|window, cx| match result {
+                            Ok(image) => cx.write_to_clipboard(ClipboardItem::new_image(&image)),
+                            Err(error) => report_error(error, window, cx),
+                        });
+                    })
+                    .detach();
+            }),
+    );
+    let location = match source {
+        ImageSource::Resource(Resource::Path(path)) => {
+            Some(("复制图片路径", path.display().to_string()))
+        }
+        ImageSource::Resource(Resource::Uri(uri)) => Some(("复制图片链接", uri.to_string())),
+        _ => None,
+    };
+    if let Some((label, location)) = location {
+        menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(location.clone()));
+        }));
+    }
+    menu.item(
+        PopupMenuItem::new("图片另存为…")
+            .disabled(save.is_none())
+            .on_click(move |_, window, cx| {
+                if let Some(source) = &save {
+                    source.prompt(window, cx);
+                }
+            }),
+    )
 }
 
 impl Preview {
@@ -62,8 +228,10 @@ impl Preview {
 }
 
 impl Render for Preview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bounds = self.bounds.clone();
+        let source = self.source.clone();
+        let pixels = preview_pixels(&source, window, cx);
         div()
             .id("image-tab")
             .track_focus(&self.focus)
@@ -180,7 +348,8 @@ impl Render for Preview {
                         canvas(move |rect, _, _| bounds.set(rect), |_, _, _, _| {})
                             .absolute()
                             .inset_0(),
-                    ),
+                    )
+                    .context_menu(move |menu, _, _| image_menu(&source, pixels.clone(), menu)),
             )
     }
 }
@@ -519,6 +688,62 @@ mod tests {
                 })
                 .unwrap();
         }
+    }
+
+    #[gpui::test]
+    fn image_menu_copies_pixels_and_saves_original(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("原图.png");
+        let original = image::RgbaImage::from_pixel(3, 2, image::Rgba([238, 42, 97, 190]));
+        original.save(&path).unwrap();
+        let handle = cx.add_window(Workspace::new);
+        handle
+            .update(cx, |workspace, window, cx| {
+                workspace.open_attachment(path.clone(), window, cx);
+            })
+            .unwrap();
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.simulate_resize(size(px(1000.), px(700.)));
+        for _ in 0..3 {
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            visual.run_until_parked();
+        }
+        let click_item = |selector, visual: &mut VisualTestContext| {
+            let center = visual.debug_bounds("image-viewport").unwrap().center();
+            visual.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
+            visual.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            let item = visual.debug_bounds(selector).unwrap();
+            visual.simulate_click(item.center(), Modifiers::default());
+            visual.run_until_parked();
+        };
+        click_item("popup-menu-item-Integer(0)", &mut visual);
+        visual.update(|_, cx| {
+            let clipboard = cx.read_from_clipboard().unwrap();
+            let [ClipboardEntry::Image(image)] = clipboard.entries() else {
+                panic!("expected image")
+            };
+            assert_eq!(
+                image::load_from_memory(image.bytes()).unwrap().to_rgba8(),
+                original
+            );
+        });
+        click_item("popup-menu-item-Integer(1)", &mut visual);
+        visual.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                path.to_str()
+            )
+        });
+        click_item("popup-menu-item-Integer(2)", &mut visual);
+        let destination = dir.path().join("副本.png");
+        visual.simulate_new_path_selection(|_| Some(destination.clone()));
+        visual.run_until_parked();
+        assert_eq!(
+            std::fs::read(destination).unwrap(),
+            std::fs::read(path).unwrap()
+        );
     }
 
     #[gpui::test]
