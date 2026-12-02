@@ -430,12 +430,9 @@ mod tests {
         wait(&mut visual, |r| r.pages.get(&0).is_some_and(|p| p.is_ok()));
         let bounds = visual.debug_bounds("pdf-page-0").unwrap();
         visual.simulate_click(area.bounds(bounds).center(), Modifiers::default());
-        visual.update(|w, cx| {
-            reader.update(cx, |r, cx| {
-                r.comment.update(cx, |s, cx| s.set_value("样本分布", w, cx))
-            })
-        });
-        click(&mut visual, "save-area");
+        click(&mut visual, "local-comment");
+        visual.simulate_input("样本分布");
+        click(&mut visual, "save-comment");
         click(&mut visual, "pdf-insert-excerpt");
         visual.run_until_parked();
         let content = pane.read_with(&visual, |p, cx| p.editor.read(cx).value().to_string());

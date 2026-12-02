@@ -343,6 +343,8 @@ fn annotate_a_selection_from_reading_mode(cx: &mut TestAppContext) {
     view.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
     view.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
     view.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    click(&mut view, "popup-green");
+    assert!(view.debug_bounds("popup-comment-field").is_none());
     click(&mut view, "local-comment");
     view.update(|w, cx| w.draw(cx).clear(cx));
     assert!(view.debug_bounds("pdf-pen-tool").is_none());
@@ -350,6 +352,7 @@ fn annotate_a_selection_from_reading_mode(cx: &mut TestAppContext) {
     view.simulate_input("重点");
     view.simulate_keystrokes("enter");
     let marks = Store::new(&pdf).read().unwrap();
+    assert_eq!(marks[0].color, Color::Green);
     assert_eq!(marks[0].comment, "重点");
     assert_eq!(marks[0].quote, "Inkstone");
 
@@ -366,8 +369,17 @@ fn annotate_a_selection_from_reading_mode(cx: &mut TestAppContext) {
     for id in ["highlight", "underline", "delete-mark"] {
         assert!(menu.contains(&view.debug_bounds(id).unwrap().center()));
     }
+    click(&mut view, "popup-comment-field");
+    view.simulate_keystrokes(&crate::shortcuts::command_default("ctrl-a"));
+    view.simulate_input("新批注");
+    click(&mut view, "popup-pink");
+    let recolored = Store::new(&pdf).read().unwrap();
+    assert_eq!(recolored[0].color, Color::Pink);
+    assert_eq!(recolored[0].comment, "重点");
     click(&mut view, "underline");
     assert_eq!(Store::new(&pdf).read().unwrap()[0].style, Style::Underline);
+    click(&mut view, "save-comment");
+    assert_eq!(Store::new(&pdf).read().unwrap()[0].comment, "新批注");
     view.simulate_click(start, Modifiers::default());
     view.simulate_keystrokes("escape");
     view.update(|w, cx| w.draw(cx).clear(cx));
@@ -408,7 +420,7 @@ fn mark_editor_fits_at_opposite_corners_of_a_narrow_reader(cx: &mut TestAppConte
         } else {
             assert!((pos.y - menu.bottom() - px(8.)).abs() < px(1.));
         }
-        for control in ["save-area", "delete-mark"] {
+        for control in ["local-comment", "popup-green", "delete-mark"] {
             assert!(menu.contains(&view.debug_bounds(control).unwrap().center()));
         }
     }

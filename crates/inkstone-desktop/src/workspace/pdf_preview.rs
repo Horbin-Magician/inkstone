@@ -13,7 +13,7 @@ use layout::{Layout, Position};
 use std::collections::BTreeMap;
 mod markup_ui;
 use annotations::{Color, Mark, Store, Style};
-use markup_ui::{MarkPopup, page_point};
+use markup_ui::page_point;
 mod outline;
 mod search;
 use outline::PdfOutline;
@@ -22,7 +22,7 @@ use super::ui::tool;
 use super::*;
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{
-    Disableable, Sizable, Theme,
+    Disableable, Selectable, Sizable, Theme,
     button::{Button, ButtonVariants},
 };
 use inkstone_pdf::open_pdf;
@@ -239,7 +239,8 @@ pub(super) struct Reader {
     focused_area: Option<Area>,
     text_box: Option<Area>,
     body: Entity<TextareaState>,
-    popup: Option<MarkPopup>,
+    popup: Option<Point<f32>>,
+    comment_open: bool,
     press: Point<Pixels>,
     outline: Option<PdfOutline>,
     outline_requested: bool,
@@ -421,10 +422,11 @@ impl Reader {
                     .placeholder("输入文字批注")
             }),
             popup: None,
+            comment_open: false,
             press: Default::default(),
             color: Color::Yellow,
             editing: None,
-            comment: cx.new(|cx| InputState::new(window, cx).placeholder("批注（可选）")),
+            comment: cx.new(|cx| InputState::new(window, cx).placeholder("写批注…")),
             outline: None,
             outline_requested: false,
             find_open: false,
@@ -572,12 +574,12 @@ impl Reader {
                                 == Some(m.quote.as_str())
                     }) {
                         this.selection = Some(this.annotations[i].bytes.clone());
-                        this.popup = Some(MarkPopup::Edit(at));
+                        this.popup = Some(at);
                         this.edit_mark(i, window, cx);
                     } else if click
                         && let Some(i) = this.area_at(event.position, release_bounds.get())
                     {
-                        this.popup = Some(MarkPopup::Edit(at));
+                        this.popup = Some(at);
                         this.edit_mark(i, window, cx);
                     } else if !click
                         && this
@@ -586,7 +588,7 @@ impl Reader {
                             .and_then(|r| this.active_page()?.text.text.get(r))
                             .is_some_and(|s| !s.trim().is_empty())
                     {
-                        this.popup = Some(MarkPopup::Quick(at));
+                        this.popup = Some(at);
                         cx.notify();
                     }
                 }),
@@ -1006,7 +1008,7 @@ mod tests {
             let bounds = visual.debug_bounds(selector).unwrap();
             visual.simulate_click(bounds.center(), Modifiers::default());
         };
-        click(&mut visual, "local-highlight");
+        click(&mut visual, "highlight");
         let saved = Store::new(&dir.path().join("test.pdf")).read().unwrap();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].quote, "Inkstone");
@@ -1024,7 +1026,7 @@ mod tests {
         visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
         visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-        click(&mut visual, "local-underline");
+        click(&mut visual, "underline");
         handle
             .update(&mut visual, |r, _, _| {
                 assert_eq!(r.annotations[1].quote, "reader");
@@ -1082,13 +1084,10 @@ mod tests {
             visual.simulate_click(pos, Modifiers::default());
         };
         click_first_mark(&mut visual);
-        handle
-            .update(&mut visual, |r, w, cx| {
-                r.comment
-                    .update(cx, |input, cx| input.set_value("重读", w, cx));
-            })
-            .unwrap();
         click(&mut visual, "underline");
+        click(&mut visual, "local-comment");
+        visual.simulate_input("重读");
+        click(&mut visual, "save-comment");
         let saved = Store::new(&dir.path().join("test.pdf")).read().unwrap();
         assert_eq!(saved[0].style, Style::Underline);
         assert_eq!(saved[0].comment, "重读");

@@ -52,7 +52,7 @@ impl Reader {
                     .on_click(cx.listener(move |this, event: &ClickEvent, w, cx| {
                         this.popup = event
                             .mouse_position()
-                            .map(|pos| MarkPopup::Edit(page_point(pos, bounds.get())));
+                            .map(|pos| page_point(pos, bounds.get()));
                         this.selected_page = page;
                         this.selection = None;
                         this.edit_mark(index, w, cx);

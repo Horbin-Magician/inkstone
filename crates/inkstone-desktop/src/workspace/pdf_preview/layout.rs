@@ -86,6 +86,7 @@ impl Reader {
         self.focused_area = None;
         self.text_box = None;
         self.popup = None;
+        self.comment_open = false;
         self.reveal = None;
         self.selection = None;
         self.anchor = None;
