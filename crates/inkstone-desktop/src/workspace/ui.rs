@@ -873,6 +873,10 @@ pub(super) fn icon(name: &str) -> Icon {
         ),
         "cloud" => Some("M17.5 19a4.5 4.5 0 0 0 0-9 6 6 0 0 0-11.6-1.5A4 4 0 0 0 6 19z"),
         "info" => Some("M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01"),
+        "mouse-pointer-2" => Some("m4 3 6.8 17 2.4-7.1 7.2-2.5z"),
+        "highlighter" => Some("m13 4 7 7-8 8-7-7zM6 13l-2 5 2 2 5-2M3 21h6"),
+        "underline" => Some("M6 3v7a6 6 0 0 0 12 0V3M4 21h16"),
+        "type" => Some("M4 7V4h16v3M12 4v16M8 20h8"),
         "pencil" => Some("M16 3l5 5-13 13H3v-5zM13 6l5 5"),
         "message-square-plus" => {
             Some("M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM12 7v6M9 10h6")

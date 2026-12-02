@@ -353,10 +353,16 @@ fn annotate_a_selection_from_reading_mode(cx: &mut TestAppContext) {
     view.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     click(&mut view, "local-comment");
     view.simulate_input("重点");
-    click(&mut view, "highlight");
+    view.simulate_keystrokes("enter");
     let marks = Store::new(&pdf).read().unwrap();
     assert_eq!(marks[0].comment, "重点");
     assert_eq!(marks[0].quote, "Inkstone");
+    click(&mut view, "pdf-show-marks");
+    click(&mut view, "pdf-mark-0");
+    reader
+        .read_with(&view, |r, _| assert_eq!(r.editing, Some(0)))
+        .unwrap();
+    click(&mut view, "pdf-show-marks");
     click(&mut view, "pdf-pen-tool");
     click(&mut view, "pdf-markup-toggle");
     reader

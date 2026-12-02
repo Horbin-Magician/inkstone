@@ -90,6 +90,16 @@ impl Reader {
         self.outline()?.pages.get(index).copied().flatten()
     }
 
+    pub(super) fn showing_marks(&self) -> bool {
+        self.sidebar.open && self.sidebar.tab == SidebarTab::Marks
+    }
+
+    pub(super) fn toggle_marks(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.open = !self.showing_marks();
+        self.sidebar.tab = SidebarTab::Marks;
+        cx.notify();
+    }
+
     pub(super) fn reveal_thumbnail(&self) {
         if self.sidebar.open && self.sidebar.tab == SidebarTab::Thumbnails && self.count > 0 {
             self.sidebar
@@ -110,7 +120,7 @@ impl Reader {
         for (id, label, tab) in [
             ("pdf-thumbnails", "缩略图", SidebarTab::Thumbnails),
             ("pdf-outline", "目录", SidebarTab::Outline),
-            ("pdf-mark-list", "标记", SidebarTab::Marks),
+            ("pdf-mark-list", "标注", SidebarTab::Marks),
         ] {
             tabs = tabs.child(
                 markup_ui::action(id, label)
