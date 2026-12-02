@@ -113,6 +113,7 @@ impl Reader {
         if let Some(area) = Area::between(self.press, end, bounds) {
             self.save_mark(Some(Style::Area(area)), window, cx);
         } else if let Some(index) = self.area_at(end, bounds) {
+            self.popup = Some(MarkPopup::Edit(page_point(end, bounds)));
             self.edit_mark(index, window, cx);
         }
         cx.notify();

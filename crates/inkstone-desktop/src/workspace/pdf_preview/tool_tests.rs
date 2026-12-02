@@ -2,9 +2,17 @@ use super::*;
 use core::prelude::v1::test;
 
 fn open(pdf: &Path, cx: &mut TestAppContext) -> (WindowHandle<Reader>, VisualTestContext) {
+    open_at_size(pdf, size(px(900.), px(700.)), cx)
+}
+
+fn open_at_size(
+    pdf: &Path,
+    viewport: Size<Pixels>,
+    cx: &mut TestAppContext,
+) -> (WindowHandle<Reader>, VisualTestContext) {
     let handle = cx.add_window(|w, cx| Reader::new(pdf.to_owned(), w, cx));
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
-    visual.simulate_resize(size(px(900.), px(700.)));
+    visual.simulate_resize(viewport);
     for _ in 0..300 {
         visual.executor().advance_clock(Duration::from_millis(15));
         visual.run_until_parked();
@@ -354,11 +362,35 @@ fn annotate_a_selection_from_reading_mode(cx: &mut TestAppContext) {
     view.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
     view.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     click(&mut view, "local-comment");
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("pdf-pen-tool").is_none());
+    assert_eq!(view.debug_bounds("pdf-page-0").unwrap(), bounds);
     view.simulate_input("重点");
     view.simulate_keystrokes("enter");
     let marks = Store::new(&pdf).read().unwrap();
     assert_eq!(marks[0].comment, "重点");
     assert_eq!(marks[0].quote, "Inkstone");
+
+    view.simulate_click(start, Modifiers::default());
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let menu = view.debug_bounds("pdf-mark-popup").unwrap();
+    let viewport = reader.read_with(&view, |r, _| r.scroll.bounds()).unwrap();
+    assert_eq!(view.debug_bounds("pdf-page-0").unwrap(), bounds);
+    assert!(menu.left() >= viewport.left() && menu.right() <= viewport.right());
+    assert!(
+        (menu.top() - start.y - px(8.)).abs() < px(1.)
+            || (start.y - menu.bottom() - px(8.)).abs() < px(1.)
+    );
+    for id in ["highlight", "underline", "delete-mark"] {
+        assert!(menu.contains(&view.debug_bounds(id).unwrap().center()));
+    }
+    click(&mut view, "underline");
+    assert_eq!(Store::new(&pdf).read().unwrap()[0].style, Style::Underline);
+    view.simulate_click(start, Modifiers::default());
+    view.simulate_keystrokes("escape");
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("pdf-mark-popup").is_none());
+    click(&mut view, "pdf-markup-toggle");
     click(&mut view, "pdf-show-marks");
     click(&mut view, "pdf-mark-0");
     reader
@@ -370,4 +402,46 @@ fn annotate_a_selection_from_reading_mode(cx: &mut TestAppContext) {
     reader
         .read_with(&view, |r, _| assert!(r.tool == MarkTool::Select))
         .unwrap();
+}
+
+#[gpui::test]
+#[ignore = "requires packaged PDFium beside the test executable"]
+fn mark_editor_fits_at_opposite_corners_of_a_narrow_reader(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(init);
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = fixture(dir.path());
+    let mark = Mark {
+        style: Style::Area([0, 0, u16::MAX, u16::MAX].try_into().unwrap()),
+        page: 0,
+        bytes: 0..0,
+        quote: String::new(),
+        strokes: Vec::new(),
+        color: Color::Yellow,
+        comment: String::new(),
+    };
+    Store::new(&pdf).change(None, Some(mark)).unwrap();
+    let (reader, mut view) = open_at_size(&pdf, size(px(320.), px(360.)), cx);
+    let viewport = reader.read_with(&view, |r, _| r.scroll.bounds()).unwrap();
+    let page = view
+        .debug_bounds("pdf-page-0")
+        .unwrap()
+        .intersect(&viewport);
+    let inset = point(px(2.), px(2.));
+    for pos in [page.origin + inset, page.bottom_right() - inset] {
+        view.simulate_click(pos, Modifiers::default());
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        let menu = view.debug_bounds("pdf-mark-popup").unwrap();
+        assert!(viewport.contains(&menu.origin) && viewport.contains(&menu.bottom_right()));
+        if pos.y < viewport.center().y {
+            assert!((menu.top() - pos.y - px(8.)).abs() < px(1.));
+        } else {
+            assert!((pos.y - menu.bottom() - px(8.)).abs() < px(1.));
+        }
+        for control in ["save-area", "delete-mark"] {
+            assert!(menu.contains(&view.debug_bounds(control).unwrap().center()));
+        }
+    }
+    click(&mut view, "delete-mark");
+    assert!(Store::new(&pdf).read().unwrap().is_empty());
 }

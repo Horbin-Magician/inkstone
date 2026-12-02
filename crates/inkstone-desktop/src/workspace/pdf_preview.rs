@@ -13,6 +13,7 @@ use layout::{Layout, Position};
 use std::collections::BTreeMap;
 mod markup_ui;
 use annotations::{Color, Mark, Store, Style};
+use markup_ui::{MarkPopup, page_point};
 mod search;
 mod sidebar;
 use sidebar::Sidebar;
@@ -272,7 +273,7 @@ pub(super) struct Reader {
     text_box: Option<Area>,
     body: Entity<TextareaState>,
     pen_stroke: Vec<pen::Sample>,
-    popup: Option<Point<f32>>,
+    popup: Option<MarkPopup>,
     press: Point<Pixels>,
     sidebar: Sidebar,
     markup_open: bool,
@@ -516,6 +517,7 @@ impl Reader {
         let hit_bounds = bounds.clone();
         let drag_bounds = bounds.clone();
         let release_bounds = bounds.clone();
+        let text_bounds = bounds.clone();
         let outside_bounds = bounds.clone();
         let selection = (index == self.selected_page)
             .then(|| self.selection.clone())
@@ -669,6 +671,7 @@ impl Reader {
                         .abs()
                         .max((this.press.y - event.position.y).abs())
                         < px(3.);
+                    let at = page_point(event.position, release_bounds.get());
                     if let Some(i) = this.annotations.iter().rposition(|m| {
                         m.page == this.selected_page
                             && this.selection.as_ref().is_some_and(|r| {
@@ -680,26 +683,27 @@ impl Reader {
                                 == Some(m.quote.as_str())
                     }) {
                         this.selection = Some(this.annotations[i].bytes.clone());
+                        this.popup = Some(MarkPopup::Edit(at));
                         this.edit_mark(i, window, cx);
                     } else if click
                         && let Some(i) = this.area_at(event.position, release_bounds.get())
                     {
+                        this.popup = Some(MarkPopup::Edit(at));
                         this.edit_mark(i, window, cx);
-                    } else if !click
+                    } else if (!click || this.markup_open)
                         && this
                             .selection
                             .clone()
                             .and_then(|r| this.active_page()?.text.text.get(r))
                             .is_some_and(|s| !s.trim().is_empty())
                     {
-                        if let MarkTool::Continuous(style) = this.tool {
+                        if click {
+                            this.popup = Some(MarkPopup::Edit(at));
+                            cx.notify();
+                        } else if let MarkTool::Continuous(style) = this.tool {
                             this.save_mark(Some(style), window, cx);
                         } else {
-                            let rect = release_bounds.get();
-                            this.popup = Some(point(
-                                (event.position.x - rect.left()) / rect.size.width,
-                                (event.position.y - rect.top()) / rect.size.height,
-                            ));
+                            this.popup = Some(MarkPopup::Quick(at));
                             cx.notify();
                         }
                     }
@@ -758,7 +762,7 @@ impl Reader {
                 .absolute()
                 .inset_0(),
             )
-            .children(self.page_text_boxes(index, logical, page.aspect, cx))
+            .children(self.page_text_boxes(index, logical, page.aspect, text_bounds, cx))
             .child(
                 canvas(
                     |_, _, _| (),
@@ -781,11 +785,6 @@ impl Reader {
                 .absolute()
                 .inset_0(),
             )
-            .when(index == self.selected_page, |el| {
-                el.when_some(self.popup, |el, at| {
-                    el.child(self.selection_tools(at, logical, page.aspect, cx))
-                })
-            })
     }
 }
 impl Render for Reader {
@@ -976,12 +975,8 @@ impl Render for Reader {
                     this.close_find(window, cx);
                 } else {
                     this.tool = MarkTool::Select;
-                    this.pen_stroke.clear();
-                    this.text_box = None;
+                    this.reset_editor(window, cx);
                     window.focus(&this.focus, cx);
-                    this.area_dragging = false;
-                    this.area_preview = None;
-                    this.popup = None;
                     cx.notify();
                 }
             }))
@@ -1006,10 +1001,7 @@ impl Render for Reader {
             .flex()
             .flex_col()
             .child(bar)
-            .when(
-                self.markup_open || self.editing.is_some() || self.text_box.is_some(),
-                |el| el.child(self.markup_bar(cx)),
-            )
+            .when(self.markup_open, |el| el.child(self.markup_tools(cx)))
             .children(self.mark_error.clone())
             .child(
                 div()
@@ -1050,7 +1042,8 @@ impl Render for Reader {
                                     .size_full()
                                     .overflow_scroll()
                                     .child(content),
-                            ),
+                            )
+                            .children(self.mark_popup(logical, cx)),
                     ),
             )
     }

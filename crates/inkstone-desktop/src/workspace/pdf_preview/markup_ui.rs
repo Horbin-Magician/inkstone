@@ -9,6 +9,17 @@ pub(super) fn action(id: &'static str, label: impl Into<SharedString>) -> Button
         .child(div().debug_selector(move || id.into()).child(label))
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum MarkPopup {
+    Quick(Point<f32>),
+    Edit(Point<f32>),
+}
+
+pub(super) fn page_point(position: Point<Pixels>, page: Bounds<Pixels>) -> Point<f32> {
+    let local = position - page.origin;
+    point(local.x / page.size.width, local.y / page.size.height)
+}
+
 impl Reader {
     pub(super) fn reset_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pen_stroke.clear();
@@ -117,10 +128,12 @@ impl Reader {
             Ok(marks) => {
                 self.annotations = marks;
                 self.selection = None;
+                let popup = self.popup;
                 self.reset_editor(window, cx);
                 if let Some(saved) = selected
                     && let Some(index) = self.annotations.iter().position(|m| m.same_target(&saved))
                 {
+                    self.popup = popup;
                     self.edit_mark(index, window, cx);
                     self.text_box = None;
                 }
@@ -131,54 +144,109 @@ impl Reader {
         cx.notify();
     }
 
-    pub(super) fn selection_tools(
-        &self,
-        at: Point<f32>,
-        width: f32,
-        aspect: f32,
-        cx: &Context<Self>,
-    ) -> Div {
-        let scroll = self.scroll.offset();
-        let viewport = self.scroll.bounds();
-        let left = (-f32::from(scroll.x)).max(0.);
-        let right = (left + f32::from(viewport.size.width)).min(width);
-        let page_top = self
-            .layout
-            .as_ref()
-            .map_or(0., |layout| layout.top(self.selected_page, width));
-        let scroll_top = -f32::from(scroll.y) - page_top;
-        let viewport_top = scroll_top.max(0.);
-        let y = at.y * width / aspect;
-        let compact = right - left < 212.;
-        let menu_width = (if compact { 96_f32 } else { 212. }).min((right - left).max(0.));
-        let menu_height = 34.;
-        let viewport_bottom = (scroll_top + f32::from(viewport.size.height)).min(width / aspect);
-        let above = y - menu_height - 6.;
-        let top = if above >= viewport_top { above } else { y + 8. };
+    // Coordinates are relative to the scroll viewport, including when the page is centered at low zoom.
+    fn popup_target(&self, width: f32, viewport: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+        let mark = self.editing.map(|i| &self.annotations[i]);
+        let Some(page) = self.active_page() else {
+            // Keep sidebar actions available for an annotation whose page cannot be loaded.
+            return mark
+                .filter(|m| {
+                    !(0..self.count).contains(&m.page)
+                        || self.pages.get(&m.page).is_some_and(Result::is_err)
+                })
+                .map(|_| Bounds::new(viewport.center(), Default::default()));
+        };
+        let page_size = size(px(width), px(width / page.aspect));
+        let origin = self.scroll.offset()
+            + point(
+                ((viewport.size.width - page_size.width) * 0.5).max(px(0.)),
+                px(self.layout.as_ref()?.top(self.selected_page, width)),
+            );
+        if let Some(MarkPopup::Quick(at) | MarkPopup::Edit(at)) = self.popup {
+            let pos = origin + point(page_size.width * at.x, page_size.height * at.y);
+            return viewport
+                .contains(&pos)
+                .then(|| Bounds::new(pos, Default::default()));
+        }
+
+        let page_bounds = Bounds::new(origin, page_size);
+        let region = if let Some(area) = self.text_box.or(mark.and_then(|m| m.style.location())) {
+            area.bounds(page_bounds)
+        } else {
+            page.text
+                .boxes(mark?.bytes.clone(), page_bounds)
+                .next()
+                .unwrap_or(Bounds::new(viewport.center(), Default::default()))
+        };
+        viewport
+            .intersects(&region)
+            .then(|| viewport.intersect(&region))
+    }
+
+    pub(super) fn mark_popup(&self, width: f32, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let viewport = self.scroll.bounds().size;
+        let target = self.popup_target(width, Bounds::new(Point::default(), viewport))?;
         let palette = crate::theme::palette(!Theme::global(cx).is_dark());
-        let mut menu = div()
+        let gap = px(8.);
+        let available = (viewport.width - gap * 2.).max(px(1.));
+        let compact = available < px(212.);
+        let menu_width = if matches!(self.popup, Some(MarkPopup::Quick(_))) {
+            if compact { px(96.) } else { px(212.) }
+        } else if self.text_box.is_some()
+            || self
+                .editing
+                .is_some_and(|i| matches!(self.annotations[i].style, Style::PageText(_)))
+        {
+            if self.editing.is_none() {
+                px(88.)
+            } else if self.note_target.is_none() {
+                px(128.)
+            } else {
+                px(208.)
+            }
+        } else if self.editing.is_some() && self.note_target.is_some() {
+            px(494.)
+        } else {
+            px(410.)
+        }
+        .min(available);
+        let left = (target.center().x - menu_width * 0.5)
+            .clamp(gap, (viewport.width - menu_width - gap).max(gap));
+        let mut above = target.top() - gap;
+        let mut below = viewport.height - target.bottom() - gap;
+        if above.max(below) < px(90.) {
+            above = target.center().y - gap;
+            below = viewport.height - target.center().y - gap;
+        }
+        let place_above = above >= px(90.) || above >= below;
+        let menu = div()
+            .id("pdf-mark-popup")
+            .debug_selector(|| "pdf-mark-popup".into())
             .absolute()
             .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(menu_width))
-            .h(px(menu_height))
+            .cursor_default()
+            .w(menu_width)
+            .left(left)
+            .when(place_above, |el| el.bottom(viewport.height - above))
+            .when(!place_above, |el| el.top(viewport.height - below))
+            .max_h((if place_above { above } else { below }).max(px(0.)))
+            .overflow_y_scroll()
             .rounded_lg()
             .shadow_md()
             .border_1()
             .border_color(palette.border)
             .bg(palette.background)
-            .text_color(palette.foreground)
-            .left(px(
-                (at.x * width - menu_width / 2.).clamp(left, (right - menu_width).max(left))
-            ))
-            .top(px(top.clamp(
-                viewport_top,
-                (viewport_bottom - menu_height).max(viewport_top),
-            )))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+            .text_color(palette.foreground);
+        Some(menu.child(if let Some(MarkPopup::Quick(at)) = self.popup {
+            self.selection_tools(at, compact, cx)
+        } else {
+            self.mark_editor(cx)
+        }))
+    }
+
+    fn selection_tools(&self, at: Point<f32>, compact: bool, cx: &Context<Self>) -> Div {
+        let palette = crate::theme::palette(!Theme::global(cx).is_dark());
+        let mut menu = div().flex().items_center().justify_center().h(px(32.));
         let button = |id: &'static str, label: &'static str, icon: &'static str| {
             if compact {
                 tool(id, icon, label)
@@ -200,9 +268,8 @@ impl Reader {
         menu.child(div().w(px(1.)).h(px(14.)).bg(palette.border))
             .child(
                 button("local-comment", "批注", "message-square-plus").on_click(cx.listener(
-                    |this, _, w, cx| {
-                        this.markup_open = true;
-                        this.popup = None;
+                    move |this, _, w, cx| {
+                        this.popup = Some(MarkPopup::Edit(at));
                         this.comment.update(cx, |input, cx| input.focus(w, cx));
                         cx.notify();
                     },
@@ -210,7 +277,7 @@ impl Reader {
             )
     }
 
-    fn markup_tools(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn markup_tools(&self, cx: &Context<Self>) -> Div {
         let palette = crate::theme::palette(!Theme::global(cx).is_dark());
         let mut tools = div().flex().items_center().gap(px(1.));
         for (id, icon, tip, tool_mode) in [
@@ -300,6 +367,10 @@ impl Reader {
             .gap_1()
             .px_2()
             .py_1()
+            .flex_shrink_0()
+            .bg(palette.surface)
+            .border_b_1()
+            .border_color(palette.border)
             .child(tools)
             .child(colors.border_l_1().border_color(palette.border).pl_1())
             .child(
@@ -313,24 +384,7 @@ impl Reader {
             )
     }
 
-    pub(super) fn markup_bar(&self, cx: &mut Context<Self>) -> Div {
-        let palette = crate::theme::palette(!Theme::global(cx).is_dark());
-        let mut panel = div()
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .bg(palette.surface)
-            .border_b_1()
-            .border_color(palette.border);
-        if self.markup_open {
-            panel = panel.child(self.markup_tools(cx));
-        }
-        if self.text_box.is_none()
-            && self.editing.is_none()
-            && (self.selection.is_none() || self.anchor.is_some() || self.popup.is_some())
-        {
-            return panel;
-        }
+    fn mark_editor(&self, cx: &Context<Self>) -> Div {
         let can_save = self.active_page().is_some_and(|page| {
             if let Some(index) = self.editing {
                 let m = &self.annotations[index];
@@ -350,11 +404,7 @@ impl Reader {
             .items_center()
             .gap_1()
             .px_2()
-            .py_1()
-            .bg(palette.background)
-            .when(self.markup_open, |el| {
-                el.border_t_1().border_color(palette.border)
-            });
+            .py_1();
         if let Some(area) = self.text_box {
             bar = bar.child(
                 action("save-page-text", "保存文字")
@@ -451,7 +501,7 @@ impl Reader {
                     .on_click(cx.listener(|this, _, window, cx| this.save_mark(None, window, cx))),
             );
         }
-        panel.child(bar)
+        bar
     }
 
     pub(super) fn markup_list(&self, cx: &mut Context<Self>) -> impl IntoElement {

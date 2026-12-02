@@ -6,6 +6,7 @@ impl Reader {
         page: i32,
         width: f32,
         aspect: f32,
+        bounds: Rc<Cell<Bounds<Pixels>>>,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let page_bounds = Bounds::new(Point::default(), size(px(width), px(width / aspect)));
@@ -31,6 +32,7 @@ impl Reader {
             if self.selected_page == page && self.text_box == Some(area) {
                 continue;
             }
+            let bounds = bounds.clone();
             boxes.push(
                 frame(area)
                     .id(("page-text", index))
@@ -48,7 +50,10 @@ impl Reader {
                     .when(self.tool != MarkTool::Pen, |el| {
                         el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |this, _, w, cx| {
+                            .on_click(cx.listener(move |this, event: &ClickEvent, w, cx| {
+                                this.popup = event
+                                    .mouse_position()
+                                    .map(|pos| MarkPopup::Edit(page_point(pos, bounds.get())));
                                 this.selected_page = page;
                                 this.selection = None;
                                 this.edit_mark(index, w, cx);
