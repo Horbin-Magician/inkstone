@@ -422,18 +422,7 @@ impl Reader {
             |reader: &mut Self, input, event: &InputEvent, cx| {
                 match event {
                     InputEvent::Change => {
-                        reader.generation += 1;
-                        reader.hits.clear();
-                        reader.reveal = None;
-                        let query = input.read(cx).value().to_string();
-                        reader.search_status = if query.is_empty() {
-                            String::new()
-                        } else {
-                            "搜索中…".into()
-                        };
-                        let _ = reader
-                            .requests
-                            .send(Command::Search(reader.generation, query));
+                        reader.search(input.read(cx).value().to_string());
                     }
                     _ => return,
                 }
@@ -919,11 +908,13 @@ impl Render for Reader {
                     })),
             )
             .child(div().flex_1())
-            .child(
-                tool("show-find", "search", "在 PDF 中查找")
-                    .selected(self.find_open)
-                    .on_click(cx.listener(|this, _, w, cx| this.open_find(w, cx))),
-            );
+            .when(self.find_open, |el| el.child(self.find_bar(window, cx)))
+            .when(!self.find_open, |el| {
+                el.child(
+                    tool("show-find", "search", "在 PDF 中查找")
+                        .on_click(cx.listener(|this, _, w, cx| this.open_find(w, cx))),
+                )
+            });
         bar = bar.child(
             tool("pdf-markup-toggle", "pencil", "展开或收起标注工具")
                 .debug_selector(|| "pdf-markup-toggle".into())
@@ -1006,54 +997,6 @@ impl Render for Reader {
                 |el| el.child(self.markup_bar(cx)),
             )
             .children(self.mark_error.clone())
-            .when(self.find_open, |el| {
-                el.child(
-                    div()
-                        .key_context("PdfFind")
-                        .debug_selector(|| "pdf-find".into())
-                        .flex()
-                        .flex_wrap()
-                        .py_1()
-                        .bg(palette.surface)
-                        .border_b_1()
-                        .border_color(palette.border)
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .flex_shrink_0()
-                        .child(
-                            div()
-                                .on_action(cx.listener(
-                                    |this, action: &gpui_component::input::Enter, _, cx| {
-                                        this.step_match(if action.shift { -1 } else { 1 });
-                                        cx.notify();
-                                    },
-                                ))
-                                .child(Input::new(&self.query).w(px(200.))),
-                        )
-                        .child(if self.hits.is_empty() {
-                            self.search_status.clone()
-                        } else {
-                            format!("{} / {}", self.current + 1, self.hits.len())
-                        })
-                        .children(
-                            [("prev-match", "上一处", -1), ("next-match", "下一处", 1)]
-                                .into_iter()
-                                .map(|(id, label, step)| {
-                                    markup_ui::action(id, label)
-                                        .disabled(self.hits.is_empty())
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.step_match(step);
-                                            cx.notify();
-                                        }))
-                                }),
-                        )
-                        .child(
-                            tool("close-find", "x", "关闭查找")
-                                .on_click(cx.listener(|this, _, w, cx| this.close_find(w, cx))),
-                        ),
-                )
-            })
             .child(
                 div()
                     .flex()

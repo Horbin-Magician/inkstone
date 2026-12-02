@@ -90,23 +90,6 @@ impl Reader {
         self.outline()?.pages.get(index).copied().flatten()
     }
 
-    pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.find_open = true;
-        self.query.update(cx, |input, cx| {
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
-        cx.notify();
-    }
-
-    pub(super) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.find_open = false;
-        self.query
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        window.focus(&self.focus, cx);
-        cx.notify();
-    }
-
     pub(super) fn reveal_thumbnail(&self) {
         if self.sidebar.open && self.sidebar.tab == SidebarTab::Thumbnails && self.count > 0 {
             self.sidebar

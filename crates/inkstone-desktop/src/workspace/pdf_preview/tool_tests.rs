@@ -34,6 +34,72 @@ fn fixture(dir: &Path) -> PathBuf {
     pdf
 }
 #[gpui::test]
+fn find_controls_fit_a_narrow_reader_and_keep_keyboard_focus(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(init);
+    let dir = tempfile::tempdir().unwrap();
+    let (requests, _commands) = std::sync::mpsc::channel();
+    let (responses, results) = async_channel::unbounded();
+    let reader = cx.add_window(|w, cx| {
+        Reader::with_worker(&dir.path().join("test.pdf"), requests, results, w, cx)
+    });
+    let mut view = VisualTestContext::from_window(reader.into(), cx);
+    view.simulate_resize(size(px(320.), px(600.)));
+    reader
+        .update(&mut view, |r, w, cx| r.open_find(w, cx))
+        .unwrap();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    view.simulate_input("test");
+    let generation = reader
+        .read_with(&view, |r, cx| {
+            assert_eq!(r.query.read(cx).value().as_ref(), "test");
+            r.generation
+        })
+        .unwrap();
+    responses
+        .try_send(Response::Matches(
+            generation,
+            Ok(vec![
+                Hit {
+                    page: 0,
+                    bytes: 0..4,
+                },
+                Hit {
+                    page: 0,
+                    bytes: 8..12,
+                },
+            ]),
+        ))
+        .unwrap();
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let field = view.debug_bounds("pdf-find").unwrap();
+    assert!(field.left() >= px(0.) && field.right() <= px(320.));
+    for id in ["prev-match", "next-match", "close-find"] {
+        assert!(field.contains(&view.debug_bounds(id).unwrap().center()));
+    }
+    click(&mut view, "next-match");
+    reader
+        .update(&mut view, |r, w, cx| {
+            assert_eq!(r.current, 1);
+            assert!(r.query.read(cx).focus_handle(cx).is_focused(w));
+        })
+        .unwrap();
+    view.simulate_keystrokes("shift-enter");
+    reader
+        .read_with(&view, |r, _| assert_eq!(r.current, 0))
+        .unwrap();
+    click(&mut view, "close-find");
+    reader
+        .update(&mut view, |r, w, _| {
+            assert!(r.generation > generation);
+            assert!(!r.find_open && r.hits.is_empty());
+            assert!(r.focus.is_focused(w));
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn markdown_button_reads_attachment_and_returns_to_pdf(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let dir = tempfile::tempdir().unwrap();
