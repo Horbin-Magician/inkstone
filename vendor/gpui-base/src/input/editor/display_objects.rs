@@ -218,6 +218,19 @@ impl InputBaseState<EditorMode> {
         projection
     }
 
+    /// Width available to a block after its source prefix on the current line.
+    /// At a wrap boundary, measure from the end of the preceding visual row
+    /// so an oversized block can shrink back beside its indentation.
+    pub fn block_wrap_width_at(&self, offset: usize) -> Option<Pixels> {
+        let layout = self.last_layout.as_ref()?;
+        let width = layout.wrap_width?;
+        let row = self.text.offset_to_point(offset).row;
+        let index = layout.visible_buffer_lines.binary_search(&row).ok()?;
+        let local = offset.checked_sub(layout.visible_line_byte_offsets[index])?;
+        let position = layout.lines[index].position_for_index(local, layout, true)?;
+        Some((width - position.x).floor().max(px(1.)))
+    }
+
     /// Bounds reflect scrolling, soft wrapping, row heights and fold visibility.
     pub fn display_object_bounds(&self, id: u64) -> Option<Bounds<Pixels>> {
         let object = self

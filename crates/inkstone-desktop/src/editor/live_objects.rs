@@ -807,6 +807,14 @@ pub(super) fn overlay(
         let mut elements = vec![];
         for (widget, bounds) in &widgets {
             let available = (content.right() - bounds.left()).max(px(1.));
+            let available = if widget.block {
+                editor
+                    .read(cx)
+                    .block_wrap_width_at(widget.source.start)
+                    .unwrap_or(available)
+            } else {
+                available
+            };
             let row_height = editor
                 .read(cx)
                 .range_to_bounds(&(widget.source.start..widget.source.start))
@@ -898,6 +906,42 @@ pub(super) fn overlay(
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[gpui::test]
+    fn indented_code_block_follows_its_list_item(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let source = format!(
+            "- 方案\n  1. 示例\n\n     ```ts\n{}     ```\n\n后文",
+            "     const n = 1;\n".repeat(16)
+        );
+        let handle = cx.add_window(|w, cx| EditorPane::new(&source, w, cx));
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        for width in [800., 460., 720.] {
+            visual.simulate_resize(size(px(width), px(1000.)));
+            for _ in 0..8 {
+                visual.run_until_parked();
+                visual.update(|w, cx| w.draw(cx).clear(cx));
+            }
+            handle
+                .update(&mut visual, |pane, _, cx| {
+                    let editor = pane.editor.read(cx);
+                    let offset = source.find("示例").unwrap();
+                    let item = editor.range_to_bounds(&(offset..offset)).unwrap();
+                    let block = editor
+                        .display_object_bounds(source.find("```").unwrap() as u64)
+                        .unwrap();
+                    let after = source.find("后文").unwrap();
+                    let next = editor.range_to_bounds(&(after..after)).unwrap();
+                    assert!(next.top() >= block.bottom());
+                    assert!(
+                        block.top() >= item.bottom()
+                            && block.top() - item.bottom() <= item.size.height * 2.,
+                        "item={item:?}, block={block:?}"
+                    );
+                })
+                .unwrap();
+        }
+    }
 
     #[gpui::test]
     fn code_copy_button_preserves_source_and_live_projection(cx: &mut TestAppContext) {
