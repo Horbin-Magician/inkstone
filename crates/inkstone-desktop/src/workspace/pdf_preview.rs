@@ -14,15 +14,15 @@ use std::collections::BTreeMap;
 mod markup_ui;
 use annotations::{Color, Mark, Store, Style};
 use markup_ui::{MarkPopup, page_point};
+mod outline;
 mod search;
-mod sidebar;
-use sidebar::Sidebar;
+use outline::PdfOutline;
 mod text;
 use super::ui::tool;
 use super::*;
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{
-    Disableable, Selectable, Sizable, Theme,
+    Disableable, Sizable, Theme,
     button::{Button, ButtonVariants},
 };
 use inkstone_pdf::open_pdf;
@@ -105,15 +105,13 @@ enum Command {
     Outline,
     Viewport { pages: Range<i32>, width: i32 },
     Render(Request),
-    Thumbnail(i32),
     Search(u64, String),
 }
 enum Response {
-    Outline(sidebar::PdfOutline),
+    Outline(PdfOutline),
     Layout(Result<Layout, String>),
     Page(Request, Result<Arc<Page>, String>),
     Matches(u64, Result<Vec<Hit>, String>),
-    Thumbnail(i32, Result<Arc<RenderImage>, String>),
 }
 
 pub(super) fn read_paper(path: &Path) -> Result<Paper, String> {
@@ -129,11 +127,10 @@ fn worker(
     let mut cache: VecDeque<(Request, Arc<Page>)> = VecDeque::new();
     let mut text_cache = TextLayerCache::default();
     let mut render = VecDeque::<Request>::new();
-    let mut thumbnails = VecDeque::new();
     let mut scan: Option<Scan> = None;
     loop {
         use std::sync::mpsc::TryRecvError;
-        let first = if scan.is_some() || !render.is_empty() || !thumbnails.is_empty() {
+        let first = if scan.is_some() || !render.is_empty() {
             match requests.try_recv() {
                 Ok(command) => Some(command),
                 Err(TryRecvError::Disconnected) => break,
@@ -157,13 +154,12 @@ fn worker(
                 Command::Outline => {
                     let entries = document
                         .as_ref()
-                        .map(sidebar::read_outline)
+                        .map(outline::read_outline)
                         .unwrap_or_default();
                     if results.send_blocking(Response::Outline(entries)).is_err() {
                         return;
                     }
                 }
-                Command::Thumbnail(index) => thumbnails.push_back(index),
                 Command::Viewport { pages, width } => {
                     render.retain(|req| req.width == width && pages.contains(&req.page));
                 }
@@ -207,23 +203,6 @@ fn worker(
             {
                 return;
             }
-        } else if let Some(index) = thumbnails.pop_front() {
-            let image = document.as_ref().map_err(Clone::clone).and_then(|doc| {
-                let page = doc.pages().get(index).map_err(|e| e.to_string())?;
-                bitmap(
-                    &page,
-                    &bitmap_config()
-                        .set_target_width(170)
-                        .set_maximum_height(200),
-                )
-                .map_err(|e| e.to_string())
-            });
-            if results
-                .send_blocking(Response::Thumbnail(index, image))
-                .is_err()
-            {
-                return;
-            }
         } else if let Some(mut current) = scan.take() {
             let done = document
                 .as_ref()
@@ -262,7 +241,8 @@ pub(super) struct Reader {
     body: Entity<TextareaState>,
     popup: Option<MarkPopup>,
     press: Point<Pixels>,
-    sidebar: Sidebar,
+    outline: Option<PdfOutline>,
+    outline_requested: bool,
     find_open: bool,
     mark_error: Option<String>,
     search_status: String,
@@ -340,7 +320,7 @@ impl Reader {
                     .update(cx, |reader: &mut Self, cx| {
                         match response {
                             Response::Outline(entries) => {
-                                reader.sidebar.outline = Some(entries);
+                                reader.outline = Some(entries);
                                 cx.emit(OutlineLoaded);
                             }
                             Response::Layout(result) => match result {
@@ -358,11 +338,6 @@ impl Reader {
                                 {
                                     reader.in_flight.remove(&request.page);
                                     reader.pages.insert(request.page, result);
-                                }
-                            }
-                            Response::Thumbnail(index, result) => {
-                                if let Some(slot) = reader.sidebar.thumbnails.get_mut(&index) {
-                                    *slot = Some(result);
                                 }
                             }
                             Response::Matches(id, result) => {
@@ -397,7 +372,6 @@ impl Reader {
         .detach();
         cx.on_release(|reader, cx| {
             reader.persist_position();
-            reader.sidebar.clear(cx);
             for page in reader.pages.values().flatten() {
                 cx.drop_image(page.image.clone(), None);
             }
@@ -451,7 +425,8 @@ impl Reader {
             color: Color::Yellow,
             editing: None,
             comment: cx.new(|cx| InputState::new(window, cx).placeholder("批注（可选）")),
-            sidebar: Sidebar::default(),
+            outline: None,
+            outline_requested: false,
             find_open: false,
             query,
             generation: 0,
@@ -687,28 +662,15 @@ impl Render for Reader {
         let palette = crate::theme::palette(!Theme::global(cx).is_dark());
         let divider = || div().h(px(16.)).w(px(1.)).mx(px(2.)).bg(palette.border);
         let group = || div().flex().items_center().gap(px(2.));
-        let pages = group()
-            .child(
-                div().debug_selector(|| "sidebar-toggle".into()).child(
-                    tool("sidebar-toggle", "panel-left", "页面侧栏")
-                        .selected(self.sidebar.open)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.sidebar.open = !this.sidebar.open;
-                            this.reveal_thumbnail();
-                            cx.notify();
-                        })),
-                ),
-            )
-            .child(divider())
-            .child(
-                tool("prev", "chevron-left", "上一页")
-                    .size(px(28.))
-                    .disabled(self.page == 0)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.navigate(this.page - 1);
-                        cx.notify();
-                    })),
-            );
+        let pages = group().child(
+            tool("prev", "chevron-left", "上一页")
+                .size(px(28.))
+                .disabled(self.page == 0)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.navigate(this.page - 1);
+                    cx.notify();
+                })),
+        );
         let go_to_page = cx.listener(|this, _: &gpui_component::input::Enter, window, cx| {
             if let Ok(n) = this.jump.read(cx).value().trim().parse::<i32>()
                 && (1..=this.count).contains(&n)
@@ -878,46 +840,39 @@ impl Render for Reader {
             .children(self.mark_error.clone())
             .child(
                 div()
-                    .flex()
+                    .min_w_0()
                     .flex_1()
                     .min_h_0()
-                    .when(self.sidebar.open, |el| el.child(self.sidebar_view(cx)))
+                    .relative()
+                    .child(
+                        canvas(
+                            move |bounds, _, cx| {
+                                let width = f32::from(bounds.size.width).floor();
+                                let _ = view.update(cx, |reader, cx| {
+                                    if reader.width != width {
+                                        reader.width = width;
+                                        reader.seek = true;
+                                        cx.notify();
+                                    } else {
+                                        reader.observe_position(cx);
+                                    }
+                                });
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
                     .child(
                         div()
-                            .min_w_0()
-                            .flex_1()
-                            .min_h_0()
-                            .relative()
-                            .child(
-                                canvas(
-                                    move |bounds, _, cx| {
-                                        let width = f32::from(bounds.size.width).floor();
-                                        let _ = view.update(cx, |reader, cx| {
-                                            if reader.width != width {
-                                                reader.width = width;
-                                                reader.seek = true;
-                                                cx.notify();
-                                            } else {
-                                                reader.observe_position(cx);
-                                            }
-                                        });
-                                    },
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .inset_0(),
-                            )
-                            .child(
-                                div()
-                                    .id("pdf-scroll")
-                                    .track_scroll(&self.scroll)
-                                    .bg(palette.sidebar)
-                                    .size_full()
-                                    .overflow_scroll()
-                                    .child(content),
-                            )
-                            .children(self.mark_popup(logical, cx)),
-                    ),
+                            .id("pdf-scroll")
+                            .track_scroll(&self.scroll)
+                            .bg(palette.sidebar)
+                            .size_full()
+                            .overflow_scroll()
+                            .child(content),
+                    )
+                    .children(self.mark_popup(logical, cx)),
             )
     }
 }
@@ -1110,20 +1065,23 @@ mod tests {
             .unwrap();
         visual.simulate_keystrokes("escape");
         assert!(visual.debug_bounds("pdf-find").is_none());
-        click(&mut visual, "sidebar-toggle");
-        click(&mut visual, "pdf-thumbnails");
-        wait(&mut visual, |r| {
-            r.sidebar
-                .thumbnails
-                .get(&0)
-                .is_some_and(|t| matches!(t, Some(Ok(_))))
-        });
-        click(&mut visual, "pdf-outline");
-        click(&mut visual, "pdf-mark-list");
-        click(&mut visual, "pdf-mark-0");
+        click(&mut visual, "pdf-page-number");
+        visual.simulate_input("1");
+        visual.simulate_keystrokes("enter");
         wait(&mut visual, |r| {
             r.page == 0 && r.pages.contains_key(&r.page)
         });
+        let click_first_mark = |visual: &mut VisualTestContext| {
+            let bounds = visual.debug_bounds("pdf-page-0").unwrap();
+            let pos = handle
+                .read_with(visual, |r, _| {
+                    let page = r.pages[&0].as_ref().unwrap();
+                    page.text.boxes(0..1, bounds).next().unwrap().center()
+                })
+                .unwrap();
+            visual.simulate_click(pos, Modifiers::default());
+        };
+        click_first_mark(&mut visual);
         handle
             .update(&mut visual, |r, w, cx| {
                 r.comment
@@ -1167,7 +1125,7 @@ mod tests {
                 assert_eq!(r.zoom, expected.1);
             })
             .unwrap();
-        click(&mut visual, "pdf-mark-0");
+        click_first_mark(&mut visual);
         click(&mut visual, "delete-mark");
         assert!(
             Store::new(&dir.path().join("test.pdf"))
@@ -1251,12 +1209,11 @@ mod tests {
 
     #[test]
     #[ignore = "requires packaged PDFium beside the test executable"]
-    fn renders_latest_viewport_before_thumbnails() {
+    fn discards_page_requests_outside_the_latest_viewport() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/two-pages.pdf");
         let (send, requests) = std::sync::mpsc::channel();
         let (results, recv) = async_channel::bounded(1);
         let enqueue = |page, width| send.send(Command::Render(Request { page, width })).unwrap();
-        send.send(Command::Thumbnail(0)).unwrap();
         enqueue(0, 300);
         enqueue(1, 300);
         send.send(Command::Viewport {
@@ -1277,10 +1234,6 @@ mod tests {
                 matches!(recv.recv_blocking(), Ok(Response::Page(req, Ok(_))) if req.page == page && req.width == 600)
             );
         }
-        assert!(matches!(
-            recv.recv_blocking(),
-            Ok(Response::Thumbnail(0, Ok(_)))
-        ));
         drop(send);
         thread.join().unwrap();
     }

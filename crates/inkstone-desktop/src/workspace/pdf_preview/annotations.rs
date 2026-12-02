@@ -124,7 +124,7 @@ impl Store {
         if let Some(mark) = replacement {
             ensure!(
                 !marks.iter().any(|m| m.same_target(&mark)),
-                "该选区已有标记，请从标记列表打开"
+                "该选区已有标记，请点击页内标记"
             );
             marks.push(mark);
             marks.sort_by_key(|m| (m.page, m.bytes.start, m.bytes.end));

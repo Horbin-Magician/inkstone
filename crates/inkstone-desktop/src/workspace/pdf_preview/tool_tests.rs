@@ -372,12 +372,6 @@ fn annotate_a_selection_from_reading_mode(cx: &mut TestAppContext) {
     view.simulate_keystrokes("escape");
     view.update(|w, cx| w.draw(cx).clear(cx));
     assert!(view.debug_bounds("pdf-mark-popup").is_none());
-    click(&mut view, "sidebar-toggle");
-    click(&mut view, "pdf-mark-list");
-    click(&mut view, "pdf-mark-0");
-    reader
-        .read_with(&view, |r, _| assert_eq!(r.editing, Some(0)))
-        .unwrap();
 }
 
 #[gpui::test]

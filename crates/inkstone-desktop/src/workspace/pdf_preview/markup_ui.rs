@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn action(id: &'static str, label: impl Into<SharedString>) -> Button {
+fn action(id: &'static str, label: impl Into<SharedString>) -> Button {
     let label = label.into();
     Button::new(id)
         .ghost()
@@ -144,15 +144,7 @@ impl Reader {
     // Coordinates are relative to the scroll viewport, including when the page is centered at low zoom.
     fn popup_target(&self, width: f32, viewport: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
         let mark = self.editing.map(|i| &self.annotations[i]);
-        let Some(page) = self.active_page() else {
-            // Keep sidebar actions available for an annotation whose page cannot be loaded.
-            return mark
-                .filter(|m| {
-                    !(0..self.count).contains(&m.page)
-                        || self.pages.get(&m.page).is_some_and(Result::is_err)
-                })
-                .map(|_| Bounds::new(viewport.center(), Default::default()));
-        };
+        let page = self.active_page()?;
         let page_size = size(px(width), px(width / page.aspect));
         let origin = self.scroll.offset()
             + point(
@@ -392,106 +384,5 @@ impl Reader {
             );
         }
         bar
-    }
-
-    pub(super) fn markup_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = crate::theme::palette(!Theme::global(cx).is_dark());
-        div()
-            .id("pdf-annotations")
-            .overflow_y_scroll()
-            .flex_1()
-            .min_h_0()
-            .p_2()
-            .when(self.annotations.is_empty(), |el| {
-                el.child(
-                    div()
-                        .p_2()
-                        .text_color(palette.muted)
-                        .child("拖选 PDF 文字，即可添加第一条标注。"),
-                )
-            })
-            .children(self.annotations.iter().enumerate().map(|(i, m)| {
-                let style = match m.style {
-                    Style::Highlight => "高亮",
-                    Style::Underline => "下划线",
-                    Style::Area(_) => "区域",
-                    Style::PageText(_) => "文字批注",
-                    Style::Ink(_) => "手写",
-                };
-                let page = format!("第 {} 页", i64::from(m.page) + 1);
-                let first_on_page = i == 0 || self.annotations[i - 1].page != m.page;
-                let content = div()
-                    .whitespace_normal()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(3.))
-                    .w_full()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_color(palette.muted)
-                            .child(div().size(px(8.)).rounded_full().bg(rgb(m.color.rgb())))
-                            .child(style),
-                    )
-                    .when(!m.quote.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .w_full()
-                                .line_clamp(2)
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(m.quote.clone()),
-                        )
-                    })
-                    .when(!m.comment.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .w_full()
-                                .line_clamp(2)
-                                .text_color(palette.muted)
-                                .child(m.comment.clone()),
-                        )
-                    });
-                let row = Button::new(("pdf-mark", i))
-                    .ghost()
-                    .w_full()
-                    .h_auto()
-                    .px_2()
-                    .py_1p5()
-                    .debug_selector(move || format!("pdf-mark-{i}"))
-                    .selected(self.editing == Some(i))
-                    .accessibility_label(format!("{page}，{style}，{} {}", m.quote, m.comment))
-                    .child(content)
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        if (0..this.count).contains(&this.annotations[i].page) {
-                            this.navigate(this.annotations[i].page);
-                            this.selected_page = this.annotations[i].page;
-                            match this.annotations[i].style {
-                                Style::Area(area) | Style::PageText(area) | Style::Ink(area) => {
-                                    this.source_anchor =
-                                        Some(SourceAnchor::area(this.selected_page, area))
-                                }
-                                _ => this.reveal = Some(this.annotations[i].bytes.clone()),
-                            }
-                        }
-                        this.selection = None;
-                        this.edit_mark(i, w, cx);
-                    }));
-                div()
-                    .when(first_on_page, |el| {
-                        el.child(
-                            div()
-                                .px_2()
-                                .pt_2()
-                                .pb_1()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(palette.foreground)
-                                .child(page),
-                        )
-                    })
-                    .child(row)
-            }))
     }
 }
