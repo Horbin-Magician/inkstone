@@ -316,8 +316,12 @@ impl TextWrapper {
                 let scale = style.map_or(1., |s| s.font_scale);
                 let wrap_width =
                     (wrap_width - style.map_or(px(0.), |s| s.left_padding)).max(px(1.));
+                let mut font = font.clone();
+                if let Some(weight) = style.and_then(|s| s.font_weight) {
+                    font.weight = weight;
+                }
                 let line_wrapper = wrappers
-                    .entry(scale.to_bits())
+                    .entry((scale.to_bits(), font.weight))
                     .or_insert_with(|| text_system.line_wrapper(font.clone(), font_size * scale));
                 let first = metrics.partition_point(|(r, _)| r.end <= line_start);
                 let local_metrics: Vec<_> = metrics[first..]
@@ -435,12 +439,14 @@ impl TextWrapper {
         rows.sort_unstable();
         rows.dedup();
         // Rich display objects reserve row height without changing text width.
-        // Rewrap only rows whose font scale or padding changes; DisplayMap rebuilds its
+        // Rewrap only rows whose font metrics or padding change; DisplayMap rebuilds its
         // height runs separately even when the wrap tree stays untouched.
         rows.retain(|&row| {
             let scale = |styles: &[crate::input::LineTypography]| {
                 crate::input::line_typography::for_line(styles, &text, row)
-                    .map_or((1., px(0.)), |s| (s.font_scale, s.left_padding))
+                    .map_or((1., None, px(0.)), |s| {
+                        (s.font_scale, s.font_weight, s.left_padding)
+                    })
             };
             scale(&self.typography) != scale(&styles)
         });

@@ -1,6 +1,6 @@
 //! Source-anchored typography for individual editor lines.
 use crate::input::{EditorMode, InputBaseState, RopeExt};
-use gpui::{Context, Pixels, px};
+use gpui::{Context, FontWeight, Pixels, px};
 use ropey::Rope;
 use std::{ops::Range, rc::Rc};
 use sum_tree::Bias;
@@ -9,6 +9,7 @@ use sum_tree::Bias;
 pub struct LineTypography {
     pub(crate) anchor: Range<usize>,
     pub(crate) font_scale: f32,
+    pub(crate) font_weight: Option<FontWeight>,
     pub(crate) height_scale: f32,
     pub(crate) left_padding: Pixels,
 }
@@ -18,10 +19,17 @@ impl LineTypography {
         Self {
             anchor,
             font_scale,
+            font_weight: None,
             height_scale,
             left_padding: px(0.),
         }
     }
+    /// Measure wraps with the weight used by the line's text decoration.
+    pub fn with_font_weight(mut self, weight: FontWeight) -> Self {
+        self.font_weight = Some(weight);
+        self
+    }
+
     /// Inset every visual row, including soft wraps, without changing source offsets.
     pub fn with_left_padding(mut self, padding: Pixels) -> Self {
         self.left_padding = padding;

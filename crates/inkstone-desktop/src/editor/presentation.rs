@@ -500,6 +500,7 @@ impl EditorPane {
                                 scale,
                                 scale * [1.2, 1.2, 1.3, 1.4, 1.5, 1.5][i] / 1.5,
                             )
+                            .with_font_weight(FontWeight::BOLD)
                         })
                     })
                     .collect(),

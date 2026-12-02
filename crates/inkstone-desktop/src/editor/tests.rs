@@ -3045,6 +3045,43 @@ fn markdown_prefix_backspace_restores_caret_on_undo(cx: &mut TestAppContext) {
     });
 }
 #[gpui::test]
+fn bold_heading_wraps_inside_the_text_column(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let source = "# P1： `fastTokenEstimationForMessages` 与 `charBasedEstimation` 无缓存全量重算 + 慢速迭代器遍历（1,553 ms，占业务 JS 14.2%）\nbody";
+    let handle = cx.add_window(|w, cx| EditorPane::new(source, w, cx));
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    handle
+        .update(&mut visual, |pane, _, cx| {
+            pane.editor.update(cx, |s, cx| {
+                s.set_selected_range(source.len()..source.len(), cx)
+            });
+            pane.update_presentation(cx);
+        })
+        .unwrap();
+    for width in (510..850).step_by(11).map(|w| w as f32) {
+        visual.simulate_resize(size(px(width), px(600.)));
+        for _ in 0..4 {
+            visual.run_until_parked();
+            visual.update(|w, cx| w.draw(cx).clear(cx));
+        }
+        handle
+            .update(&mut visual, |pane, _, cx| {
+                let editor = pane.editor.read(cx);
+                let left = editor.range_to_bounds(&(0..0)).unwrap().left();
+                let right = left + editor.wrap_width().unwrap();
+                for (offset, _) in source.lines().next().unwrap().char_indices() {
+                    let glyph = editor.range_to_bounds(&(offset..offset)).unwrap();
+                    assert!(
+                        glyph.left() <= right + px(1.),
+                        "width={width}, offset={offset}, glyph={glyph:?}, right={right:?}"
+                    );
+                }
+            })
+            .unwrap();
+    }
+}
+
+#[gpui::test]
 fn wrapped_headings_reflow_and_keep_the_following_caret_visible(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let source = format!("# {}\nbody", "长标题😀".repeat(35));
