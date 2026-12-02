@@ -90,16 +90,6 @@ impl Reader {
         self.outline()?.pages.get(index).copied().flatten()
     }
 
-    pub(super) fn showing_marks(&self) -> bool {
-        self.sidebar.open && self.sidebar.tab == SidebarTab::Marks
-    }
-
-    pub(super) fn toggle_marks(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.open = !self.showing_marks();
-        self.sidebar.tab = SidebarTab::Marks;
-        cx.notify();
-    }
-
     pub(super) fn reveal_thumbnail(&self) {
         if self.sidebar.open && self.sidebar.tab == SidebarTab::Thumbnails && self.count > 0 {
             self.sidebar

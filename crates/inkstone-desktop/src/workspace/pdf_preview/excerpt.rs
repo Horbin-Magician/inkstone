@@ -370,6 +370,25 @@ mod tests {
         )
         .unwrap();
         std::fs::write(root.join(&note), "").unwrap();
+        let area = Area::try_from([2000, 2000, 18000, 14000]).unwrap();
+        let pen_area = Area::try_from([18000, 16000, 22000, 20000]).unwrap();
+        let region = Mark {
+            page: 0,
+            bytes: 0..0,
+            quote: String::new(),
+            style: Style::Area(area),
+            color: Color::Yellow,
+            comment: String::new(),
+            strokes: Vec::new(),
+        };
+        let ink = Mark {
+            style: Style::Ink(pen_area),
+            strokes: vec![vec![[18100, 16100], [21900, 19900]]],
+            ..region.clone()
+        };
+        let store = Store::new(&root.join(&pdf));
+        store.change(None, Some(region)).unwrap();
+        store.change(None, Some(ink)).unwrap();
         let workspace = cx.add_window(Workspace::new);
         let (pane, reader) = workspace
             .update(cx, |w, win, cx| {
@@ -409,19 +428,8 @@ mod tests {
             v.simulate_click(center, Modifiers::default());
         };
         wait(&mut visual, |r| r.pages.get(&0).is_some_and(|p| p.is_ok()));
-        click(&mut visual, "pdf-markup-toggle");
-        click(&mut visual, "pdf-area-tool");
         let bounds = visual.debug_bounds("pdf-page-0").unwrap();
-        let a = bounds.origin + point(px(120.), px(105.));
-        let b = bounds.origin + point(px(20.), px(15.));
-        visual.simulate_mouse_down(a, MouseButton::Left, Modifiers::default());
-        visual.simulate_mouse_move(b, Some(MouseButton::Left), Modifiers::default());
-        visual.simulate_mouse_up(b, MouseButton::Left, Modifiers::default());
-        let marks = Store::new(&root.join(&pdf)).read().unwrap();
-        let Style::Area(area) = marks[0].style else {
-            panic!()
-        };
-        assert_eq!(area, Area::between(a, b, bounds).unwrap());
+        visual.simulate_click(area.bounds(bounds).center(), Modifiers::default());
         visual.update(|w, cx| {
             reader.update(cx, |r, cx| {
                 r.comment.update(cx, |s, cx| s.set_value("样本分布", w, cx))
@@ -453,7 +461,7 @@ mod tests {
         assert!(image.width() >= 99 && image.height() >= 89);
         assert!(SourceAnchor::parse("file.pdf#page=1&area=4-0-1-9").is_none());
         click(&mut visual, "delete-mark");
-        assert!(Store::new(&root.join(&pdf)).read().unwrap().is_empty());
+        assert_eq!(store.read().unwrap().len(), 1);
         workspace
             .update(&mut visual, |w, win, cx| {
                 w.focus_primary(0, win, cx);
@@ -468,12 +476,7 @@ mod tests {
             assert_eq!(r.focused_area, Some(area));
             assert!(r.scroll.bounds().contains(&area.bounds(shown).center()));
         });
-        click(&mut visual, "pdf-pen-tool");
-        let page = visual.debug_bounds("pdf-page-0").unwrap();
-        let a = page.origin + point(px(150.), px(190.));
-        let b = a + point(px(60.), px(35.));
-        visual.simulate_mouse_down(a, MouseButton::Left, Modifiers::default());
-        visual.simulate_mouse_up(b, MouseButton::Left, Modifiers::default());
+        visual.simulate_click(pen_area.bounds(shown).center(), Modifiers::default());
         click(&mut visual, "pdf-insert-excerpt");
         visual.run_until_parked();
         let note_text = pane.read_with(&visual, |p, cx| p.editor.read(cx).value().to_string());
@@ -486,7 +489,10 @@ mod tests {
             .unwrap();
         let data = std::fs::read_to_string(root.join(svg)).unwrap();
         assert!(data.contains("<path d=\"M") && data.contains('L'));
-        let pen_area = reader.read_with(&visual, |r, _| r.focused_area.unwrap());
+        assert_eq!(
+            reader.read_with(&visual, |r, _| r.focused_area),
+            Some(pen_area)
+        );
         let link = inkstone_core::index::parse(&note_text)
             .standard_links
             .into_iter()

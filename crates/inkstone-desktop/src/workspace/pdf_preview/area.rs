@@ -17,36 +17,6 @@ impl TryFrom<[u16; 4]> for Area {
 }
 
 impl Area {
-    pub(super) fn text_box(pos: Point<Pixels>, rect: Bounds<Pixels>) -> Self {
-        let x = ((pos.x - rect.left()) / rect.size.width * 65535.).round() as u16;
-        let y = ((pos.y - rect.top()) / rect.size.height * 65535.).round() as u16;
-        let left = x.min(65535 - 16384);
-        let top = y.min(65535 - 6144);
-        Self([left, top, left + 16384, top + 6144])
-    }
-
-    pub(super) fn between(
-        a: Point<Pixels>,
-        b: Point<Pixels>,
-        rect: Bounds<Pixels>,
-    ) -> Option<Self> {
-        if rect.size.width <= px(0.) || rect.size.height <= px(0.) {
-            return None;
-        }
-        let unit = |v: Pixels, extent: Pixels| {
-            ((v / extent).clamp(0., 1.) * f32::from(u16::MAX)).round() as u16
-        };
-        let result = Self::try_from([
-            unit(a.x.min(b.x) - rect.left(), rect.size.width),
-            unit(a.y.min(b.y) - rect.top(), rect.size.height),
-            unit(a.x.max(b.x) - rect.left(), rect.size.width),
-            unit(a.y.max(b.y) - rect.top(), rect.size.height),
-        ])
-        .ok()?;
-        let bounds = result.bounds(rect);
-        (bounds.size.width >= px(4.) && bounds.size.height >= px(4.)).then_some(result)
-    }
-
     pub(super) fn bounds(self, rect: Bounds<Pixels>) -> Bounds<Pixels> {
         let [l, t, r, b] = self.0.map(|edge| f32::from(edge) / f32::from(u16::MAX));
         Bounds::new(
@@ -101,24 +71,6 @@ impl Area {
 }
 
 impl Reader {
-    pub(super) fn finish_area(
-        &mut self,
-        end: Point<Pixels>,
-        bounds: Bounds<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.area_dragging = false;
-        self.area_preview = None;
-        if let Some(area) = Area::between(self.press, end, bounds) {
-            self.save_mark(Some(Style::Area(area)), window, cx);
-        } else if let Some(index) = self.area_at(end, bounds) {
-            self.popup = Some(MarkPopup::Edit(page_point(end, bounds)));
-            self.edit_mark(index, window, cx);
-        }
-        cx.notify();
-    }
-
     pub(super) fn area_at(&self, position: Point<Pixels>, bounds: Bounds<Pixels>) -> Option<usize> {
         self.annotations.iter().rposition(|m| {
             m.page == self.selected_page

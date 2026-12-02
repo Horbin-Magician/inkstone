@@ -86,8 +86,9 @@ fn find_controls_fit_a_narrow_reader_and_keep_keyboard_focus(cx: &mut TestAppCon
     for id in ["prev-match", "next-match", "close-find"] {
         assert!(field.contains(&view.debug_bounds(id).unwrap().center()));
     }
-    let markup = view.debug_bounds("pdf-markup-toggle").unwrap();
-    assert!(field.top() <= markup.center().y && markup.center().y <= field.bottom());
+    assert!(view.debug_bounds("pdf-markup-toggle").is_none());
+    let markdown = view.debug_bounds("pdf-reading-mode").unwrap();
+    assert!(field.top() <= markdown.center().y && markdown.center().y <= field.bottom());
     click(&mut view, "next-match");
     reader
         .update(&mut view, |r, w, cx| {
@@ -217,35 +218,22 @@ fn markdown_button_reads_attachment_and_returns_to_pdf(cx: &mut TestAppContext) 
 
 #[gpui::test]
 #[ignore = "requires packaged PDFium beside the test executable"]
-fn pdf_page_text_edits_and_reopens(cx: &mut TestAppContext) {
+fn edit_saved_pdf_page_text(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     cx.update(init);
     let dir = tempfile::tempdir().unwrap();
     let pdf = fixture(dir.path());
-    let (reader, mut v) = open(&pdf, cx);
-    click(&mut v, "pdf-markup-toggle");
-    click(&mut v, "pdf-text-tool");
-    let pos = v.debug_bounds("pdf-page-0").unwrap().origin + point(px(100.), px(130.));
-    v.simulate_click(pos, Modifiers::default());
-    v.update(|w, cx| w.draw(cx).clear(cx));
-    reader
-        .update(&mut v, |r, w, cx| {
-            assert!(r.text_box.is_some());
-            assert!(r.body.read(cx).focus_handle(cx).is_focused(w));
-        })
-        .unwrap();
-    v.simulate_input("旁注");
-    reader
-        .update(&mut v, |r, _, cx| {
-            assert_eq!(r.body.read(cx).value().as_ref(), "旁注")
-        })
-        .unwrap();
-    click(&mut v, "save-page-text");
-    let marks = Store::new(&pdf).read().unwrap();
-    assert_eq!(marks[0].quote, "旁注");
-    let Style::PageText(area) = marks[0].style else {
-        panic!()
+    let area = Area::try_from([5000, 6000, 22000, 12000]).unwrap();
+    let mark = Mark {
+        page: 0,
+        bytes: 0..0,
+        quote: "旁注".into(),
+        style: Style::PageText(area),
+        color: Color::Pink,
+        comment: String::new(),
+        strokes: Vec::new(),
     };
+    Store::new(&pdf).change(None, Some(mark)).unwrap();
     let (_, mut reopened) = open(&pdf, cx);
     let page = reopened.debug_bounds("pdf-page-0").unwrap();
     let delta = reopened.debug_bounds("page-text-0").unwrap().origin - area.bounds(page).origin;
@@ -262,30 +250,24 @@ fn pdf_page_text_edits_and_reopens(cx: &mut TestAppContext) {
 
 #[gpui::test]
 #[ignore = "requires packaged PDFium beside the test executable"]
-fn pdf_ink_groups_strokes_and_reopens_at_a_different_zoom(cx: &mut TestAppContext) {
+fn select_saved_pdf_ink_at_a_different_zoom(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     cx.update(init);
     let dir = tempfile::tempdir().unwrap();
     let pdf = fixture(dir.path());
-    let (_, mut view) = open(&pdf, cx);
-    click(&mut view, "pdf-markup-toggle");
-    click(&mut view, "pdf-pen-tool");
-    let bounds = view.debug_bounds("pdf-page-0").unwrap();
-    let a = bounds.origin + point(px(70.), px(95.));
-    let b = a + point(px(45.), px(50.));
-    let c = b + point(px(45.), px(-30.));
-    view.simulate_mouse_down(a, MouseButton::Left, Modifiers::default());
-    view.simulate_mouse_move(b, Some(MouseButton::Left), Modifiers::default());
-    view.simulate_mouse_up(c, MouseButton::Left, Modifiers::default());
-    view.simulate_click(a + point(px(20.), px(10.)), Modifiers::default());
-    let marks = Store::new(&pdf).read().unwrap();
-    assert_eq!(marks.len(), 1);
-    assert_eq!(marks[0].strokes[0].len(), 3);
-    assert_eq!(marks[0].strokes[1].len(), 1);
-    let Style::Ink(area) = marks[0].style else {
-        panic!()
+    let area = Area::try_from([7800, 7800, 16300, 16300]).unwrap();
+    let mark = Mark {
+        page: 0,
+        bytes: 0..0,
+        quote: String::new(),
+        style: Style::Ink(area),
+        color: Color::Green,
+        comment: String::new(),
+        strokes: vec![vec![[8000, 8000], [16000, 16000]], vec![[10000, 9000]]],
     };
+    Store::new(&pdf).change(None, Some(mark)).unwrap();
     let (reader, mut reopened) = open(&pdf, cx);
+    let bounds = reopened.debug_bounds("pdf-page-0").unwrap();
     reader
         .update(&mut reopened, |r, _, cx| {
             r.zoom = 1.5;
@@ -306,7 +288,7 @@ fn pdf_ink_groups_strokes_and_reopens_at_a_different_zoom(cx: &mut TestAppContex
     }
     let shown = reopened.debug_bounds("pdf-page-0").unwrap();
     assert!(shown.size.width > bounds.size.width);
-    let hit = shown.origin + (b - bounds.origin) * (shown.size.width / bounds.size.width);
+    let hit = area.bounds(shown).center();
     reopened.simulate_click(hit, Modifiers::default());
     reader
         .update(&mut reopened, |r, _, _| {
@@ -390,17 +372,11 @@ fn annotate_a_selection_from_reading_mode(cx: &mut TestAppContext) {
     view.simulate_keystrokes("escape");
     view.update(|w, cx| w.draw(cx).clear(cx));
     assert!(view.debug_bounds("pdf-mark-popup").is_none());
-    click(&mut view, "pdf-markup-toggle");
-    click(&mut view, "pdf-show-marks");
+    click(&mut view, "sidebar-toggle");
+    click(&mut view, "pdf-mark-list");
     click(&mut view, "pdf-mark-0");
     reader
         .read_with(&view, |r, _| assert_eq!(r.editing, Some(0)))
-        .unwrap();
-    click(&mut view, "pdf-show-marks");
-    click(&mut view, "pdf-pen-tool");
-    click(&mut view, "pdf-markup-toggle");
-    reader
-        .read_with(&view, |r, _| assert!(r.tool == MarkTool::Select))
         .unwrap();
 }
 

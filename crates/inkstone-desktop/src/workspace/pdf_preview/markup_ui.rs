@@ -22,11 +22,8 @@ pub(super) fn page_point(position: Point<Pixels>, page: Bounds<Pixels>) -> Point
 
 impl Reader {
     pub(super) fn reset_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.pen_stroke.clear();
         self.focused_area = None;
         self.text_box = None;
-        self.area_preview = None;
-        self.area_dragging = false;
         self.popup = None;
         self.editing = None;
         self.comment
@@ -274,113 +271,6 @@ impl Reader {
                         cx.notify();
                     },
                 )),
-            )
-    }
-
-    pub(super) fn markup_tools(&self, cx: &Context<Self>) -> Div {
-        let palette = crate::theme::palette(!Theme::global(cx).is_dark());
-        let mut tools = div().flex().items_center().gap(px(1.));
-        for (id, icon, tip, tool_mode) in [
-            (
-                "pdf-select-tool",
-                "mouse-pointer-2",
-                "选择文字",
-                MarkTool::Select,
-            ),
-            (
-                "lock-highlight",
-                "highlighter",
-                "连续高亮",
-                MarkTool::Continuous(Style::Highlight),
-            ),
-            (
-                "lock-underline",
-                "underline",
-                "连续下划线",
-                MarkTool::Continuous(Style::Underline),
-            ),
-            ("pdf-pen-tool", "pencil", "手写", MarkTool::Pen),
-            ("pdf-text-tool", "type", "添加文字批注", MarkTool::PageText),
-            ("pdf-area-tool", "scan", "框选图表", MarkTool::Area),
-        ] {
-            tools = tools.child(
-                tool(id, icon, tip)
-                    .size(px(28.))
-                    .debug_selector(move || id.into())
-                    .selected(self.tool == tool_mode)
-                    .toggled(self.tool == tool_mode)
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.tool = if this.tool == tool_mode {
-                            MarkTool::Select
-                        } else {
-                            tool_mode
-                        };
-                        this.reset_editor(w, cx);
-                        this.selection = None;
-                        w.focus(&this.focus, cx);
-                        cx.notify();
-                    })),
-            );
-        }
-        let mut colors = div().flex().items_center();
-        for (id, label, color) in [
-            ("yellow", "黄色标注", Color::Yellow),
-            ("green", "绿色标注", Color::Green),
-            ("pink", "粉色标注", Color::Pink),
-        ] {
-            colors = colors.child(
-                Button::new(id)
-                    .ghost()
-                    .compact()
-                    .size(px(26.))
-                    .min_w_0()
-                    .p_0()
-                    .toggled(self.color == color)
-                    .accessibility_label(label)
-                    .tooltip(label)
-                    .child(
-                        div()
-                            .debug_selector(move || id.into())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(20.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(if self.color == color {
-                                palette.foreground
-                            } else {
-                                rgba(0x00000000)
-                            })
-                            .child(div().size(px(12.)).rounded_full().bg(rgb(color.rgb()))),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.color = color;
-                        cx.notify();
-                    })),
-            );
-        }
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .flex_shrink_0()
-            .bg(palette.surface)
-            .border_b_1()
-            .border_color(palette.border)
-            .child(tools)
-            .child(colors.border_l_1().border_color(palette.border).pl_1())
-            .child(
-                tool("pdf-show-marks", "list", "标注列表")
-                    .ml_auto()
-                    .size(px(28.))
-                    .selected(self.showing_marks())
-                    .toggled(self.showing_marks())
-                    .debug_selector(|| "pdf-show-marks".into())
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_marks(cx))),
             )
     }
 

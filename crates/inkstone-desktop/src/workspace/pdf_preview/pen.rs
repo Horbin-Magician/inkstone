@@ -4,15 +4,6 @@ use std::fmt::Write as _;
 pub(super) type Sample = [u16; 2];
 const WIDTH: f32 = 0.003;
 
-pub(super) fn sample(pos: Point<Pixels>, bounds: Bounds<Pixels>) -> Sample {
-    let local = pos - bounds.origin;
-    [
-        (local.x / bounds.size.width).clamp(0., 1.),
-        (local.y / bounds.size.height).clamp(0., 1.),
-    ]
-    .map(|n| (n * f32::from(u16::MAX)).round() as u16)
-}
-
 fn screen(p: Sample, bounds: Bounds<Pixels>) -> Point<Pixels> {
     let [x, y] = p.map(|n| f32::from(n) / f32::from(u16::MAX));
     bounds.origin + point(bounds.size.width * x, bounds.size.height * y)
@@ -46,29 +37,6 @@ pub(super) fn draw_stroke(
     if let Ok(path) = path.build() {
         window.paint_path(path, rgb(color.rgb()));
     }
-}
-
-fn envelope(strokes: &[Vec<Sample>], aspect: f32) -> Option<Area> {
-    let mut edges = [u16::MAX, u16::MAX, 0, 0];
-    for [x, y] in strokes.iter().flatten().copied() {
-        edges = [
-            edges[0].min(x),
-            edges[1].min(y),
-            edges[2].max(x),
-            edges[3].max(y),
-        ];
-    }
-    let margin = WIDTH * f32::from(u16::MAX);
-    let dx = margin.ceil() as u16;
-    let dy = (margin * aspect).ceil() as u16;
-    [
-        edges[0].saturating_sub(dx),
-        edges[1].saturating_sub(dy),
-        edges[2].saturating_add(dx),
-        edges[3].saturating_add(dy),
-    ]
-    .try_into()
-    .ok()
 }
 
 pub(super) fn hit(strokes: &[Vec<Sample>], pos: Point<Pixels>, bounds: Bounds<Pixels>) -> bool {
@@ -129,38 +97,4 @@ pub(super) fn svg(strokes: &[Vec<Sample>], area: Area, aspect: f32, color: Color
     }
     svg.push_str("</g></svg>");
     svg.into_bytes()
-}
-
-impl Reader {
-    pub(super) fn push_ink(&mut self, pos: Point<Pixels>, bounds: Bounds<Pixels>) {
-        let p = sample(pos, bounds);
-        if self.pen_stroke.last() != Some(&p) {
-            self.pen_stroke.push(p);
-        }
-    }
-    pub(super) fn finish_ink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(page) = self.active_page() else {
-            self.pen_stroke.clear();
-            return;
-        };
-        let aspect = page.aspect;
-        let mut strokes = self
-            .editing
-            .map(|i| self.annotations[i].strokes.clone())
-            .unwrap_or_default();
-        strokes.push(std::mem::take(&mut self.pen_stroke));
-        let Some(area) = envelope(&strokes, aspect) else {
-            return;
-        };
-        let mark = Mark {
-            page: self.selected_page,
-            style: Style::Ink(area),
-            strokes,
-            bytes: 0..0,
-            quote: String::new(),
-            color: self.color,
-            comment: self.comment.read(cx).value().to_string(),
-        };
-        self.commit_mark(Some(mark), window, cx);
-    }
 }

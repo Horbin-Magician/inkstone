@@ -244,15 +244,6 @@ fn worker(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MarkTool {
-    Pen,
-    PageText,
-    Select,
-    Continuous(Style),
-    Area,
-}
-
 pub(super) struct Reader {
     pub(super) focus: FocusHandle,
     jump: Entity<InputState>,
@@ -266,17 +257,12 @@ pub(super) struct Reader {
     editing: Option<usize>,
     comment: Entity<InputState>,
     color: Color,
-    tool: MarkTool,
-    area_dragging: bool,
-    area_preview: Option<Area>,
     focused_area: Option<Area>,
     text_box: Option<Area>,
     body: Entity<TextareaState>,
-    pen_stroke: Vec<pen::Sample>,
     popup: Option<MarkPopup>,
     press: Point<Pixels>,
     sidebar: Sidebar,
-    markup_open: bool,
     find_open: bool,
     mark_error: Option<String>,
     search_status: String,
@@ -453,12 +439,8 @@ impl Reader {
             store,
             annotations,
             mark_error,
-            tool: MarkTool::Select,
-            area_dragging: false,
-            area_preview: None,
             focused_area: None,
             text_box: None,
-            pen_stroke: Vec::new(),
             body: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(1, 4)
@@ -470,7 +452,6 @@ impl Reader {
             editing: None,
             comment: cx.new(|cx| InputState::new(window, cx).placeholder("批注（可选）")),
             sidebar: Sidebar::default(),
-            markup_open: false,
             find_open: false,
             query,
             generation: 0,
@@ -518,7 +499,6 @@ impl Reader {
         let drag_bounds = bounds.clone();
         let release_bounds = bounds.clone();
         let text_bounds = bounds.clone();
-        let outside_bounds = bounds.clone();
         let selection = (index == self.selected_page)
             .then(|| self.selection.clone())
             .flatten();
@@ -547,13 +527,10 @@ impl Reader {
                 _ => None,
             })
             .collect();
-        if self.selected_page == index {
-            if let Some(area) = self.focused_area {
-                areas.push((area, 0x1684ff));
-            }
-            if let Some(area) = self.area_preview {
-                areas.push((area, self.color.rgb()));
-            }
+        if self.selected_page == index
+            && let Some(area) = self.focused_area
+        {
+            areas.push((area, 0x1684ff));
         }
         let reader = cx.entity();
         let shown = page.clone();
@@ -562,57 +539,14 @@ impl Reader {
             .relative()
             .w(px(logical))
             .h(px(logical / page.aspect))
-            .when(matches!(self.tool, MarkTool::Area | MarkTool::Pen), |el| {
-                el.cursor(CursorStyle::Crosshair)
-            })
-            .when(!matches!(self.tool, MarkTool::Area | MarkTool::Pen), |el| {
-                el.cursor_text()
-            })
+            .cursor_text()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
-                    if this.tool == MarkTool::Pen {
-                        let continuing = this.editing.is_some_and(|i| {
-                            let m = &this.annotations[i];
-                            matches!(m.style, Style::Ink(_))
-                                && m.page == index
-                                && m.color == this.color
-                        });
-                        if !continuing {
-                            this.reset_editor(window, cx);
-                        }
-                        this.selected_page = index;
-                        this.selection = None;
-                        this.anchor = None;
-                        this.pen_stroke.clear();
-                        this.push_ink(event.position, hit_bounds.get());
-                        cx.notify();
-                        return;
-                    }
                     this.reset_editor(window, cx);
                     this.press = event.position;
                     this.selected_page = index;
-                    if this.tool == MarkTool::PageText {
-                        this.text_box = Some(Area::text_box(event.position, hit_bounds.get()));
-                        this.anchor = None;
-                        this.selection = None;
-                        this.body.update(cx, |s, cx| {
-                            s.set_value("", window, cx);
-                        });
-                        cx.defer_in(window, |this, w, cx| {
-                            this.body.update(cx, |s, cx| s.focus(w, cx))
-                        });
-                        cx.notify();
-                        return;
-                    }
-                    if this.tool == MarkTool::Area {
-                        this.area_dragging = true;
-                        this.anchor = None;
-                        this.selection = None;
-                        cx.notify();
-                        return;
-                    }
                     this.anchor = this
                         .active_page()
                         .and_then(|p| p.text.hit(event.position, hit_bounds.get(), false));
@@ -628,17 +562,6 @@ impl Reader {
                     this.anchor = None;
                     return;
                 }
-                if !this.pen_stroke.is_empty() {
-                    this.push_ink(event.position, drag_bounds.get());
-                    cx.notify();
-                    return;
-                }
-                if this.area_dragging {
-                    this.area_preview =
-                        Area::between(this.press, event.position, drag_bounds.get());
-                    cx.notify();
-                    return;
-                }
                 if let (Some(anchor), Some(hit)) = (
                     &this.anchor,
                     this.active_page()
@@ -652,15 +575,6 @@ impl Reader {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseUpEvent, window, cx| {
                     if index != this.selected_page {
-                        return;
-                    }
-                    if !this.pen_stroke.is_empty() {
-                        this.push_ink(event.position, release_bounds.get());
-                        this.finish_ink(window, cx);
-                        return;
-                    }
-                    if this.area_dragging {
-                        this.finish_area(event.position, release_bounds.get(), window, cx);
                         return;
                     }
                     let text_press = this.anchor.take().is_some();
@@ -690,34 +604,15 @@ impl Reader {
                     {
                         this.popup = Some(MarkPopup::Edit(at));
                         this.edit_mark(i, window, cx);
-                    } else if (!click || this.markup_open)
+                    } else if !click
                         && this
                             .selection
                             .clone()
                             .and_then(|r| this.active_page()?.text.text.get(r))
                             .is_some_and(|s| !s.trim().is_empty())
                     {
-                        if click {
-                            this.popup = Some(MarkPopup::Edit(at));
-                            cx.notify();
-                        } else if let MarkTool::Continuous(style) = this.tool {
-                            this.save_mark(Some(style), window, cx);
-                        } else {
-                            this.popup = Some(MarkPopup::Quick(at));
-                            cx.notify();
-                        }
-                    }
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseUpEvent, w, cx| {
-                    if this.selected_page == index && !this.pen_stroke.is_empty() {
-                        this.push_ink(event.position, outside_bounds.get());
-                        this.finish_ink(w, cx);
-                    }
-                    if this.selected_page == index && this.area_dragging {
-                        this.finish_area(event.position, outside_bounds.get(), w, cx);
+                        this.popup = Some(MarkPopup::Quick(at));
+                        cx.notify();
                     }
                 }),
             )
@@ -776,9 +671,6 @@ impl Reader {
                             for stroke in &mark.strokes {
                                 pen::draw_stroke(stroke, rect, mark.color, w);
                             }
-                        }
-                        if reader.selected_page == index {
-                            pen::draw_stroke(&reader.pen_stroke, rect, reader.color, w);
                         }
                     },
                 )
@@ -915,23 +807,6 @@ impl Render for Reader {
                 )
             })
             .child(
-                tool("pdf-markup-toggle", "pencil", "展开或收起标注工具")
-                    .debug_selector(|| "pdf-markup-toggle".into())
-                    .selected(self.markup_open)
-                    .toggled(self.markup_open)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.markup_open = !this.markup_open;
-                        if !this.markup_open {
-                            this.tool = MarkTool::Select;
-                            this.pen_stroke.clear();
-                            this.area_preview = None;
-                            this.area_dragging = false;
-                        }
-                        window.focus(&this.focus, cx);
-                        cx.notify();
-                    })),
-            )
-            .child(
                 tool("pdf-reading-mode", "file-markdown", "阅读 Markdown 附件")
                     .debug_selector(|| "pdf-reading-mode".into())
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RequestMarkdown))),
@@ -974,7 +849,6 @@ impl Render for Reader {
                 if this.find_open {
                     this.close_find(window, cx);
                 } else {
-                    this.tool = MarkTool::Select;
                     this.reset_editor(window, cx);
                     window.focus(&this.focus, cx);
                     cx.notify();
@@ -1001,7 +875,6 @@ impl Render for Reader {
             .flex()
             .flex_col()
             .child(bar)
-            .when(self.markup_open, |el| el.child(self.markup_tools(cx)))
             .children(self.mark_error.clone())
             .child(
                 div()
@@ -1178,14 +1051,11 @@ mod tests {
             let bounds = visual.debug_bounds(selector).unwrap();
             visual.simulate_click(bounds.center(), Modifiers::default());
         };
-        click(&mut visual, "pdf-markup-toggle");
-        click(&mut visual, "green");
         click(&mut visual, "local-highlight");
         let saved = Store::new(&dir.path().join("test.pdf")).read().unwrap();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].quote, "Inkstone");
-        assert_eq!(saved[0].color, Color::Green);
-        click(&mut visual, "lock-underline");
+        assert_eq!(saved[0].color, Color::Yellow);
         let bounds = visual.debug_bounds("pdf-page-0").unwrap();
         let (start, end) = handle
             .update(&mut visual, |r, _, _| {
@@ -1199,11 +1069,11 @@ mod tests {
         visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
         visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        click(&mut visual, "local-underline");
         handle
             .update(&mut visual, |r, _, _| {
                 assert_eq!(r.annotations[1].quote, "reader");
                 assert_eq!(r.annotations[1].style, Style::Underline);
-                assert_eq!(r.tool, MarkTool::Continuous(Style::Underline));
                 assert!(r.popup.is_none());
             })
             .unwrap();
