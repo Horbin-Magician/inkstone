@@ -794,18 +794,9 @@ impl Render for Reader {
         self.update_pages(logical, window, cx);
         let view = cx.entity().downgrade();
         let palette = crate::theme::palette(!Theme::global(cx).is_dark());
-        let divider = || div().h(px(18.)).w(px(1.)).mx_1().bg(palette.border);
-        let mut bar = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .flex_shrink_0()
-            .bg(palette.background)
-            .border_b_1()
-            .border_color(palette.border)
+        let divider = || div().h(px(16.)).w(px(1.)).mx(px(2.)).bg(palette.border);
+        let group = || div().flex().items_center().gap(px(2.));
+        let pages = group()
             .child(
                 div().debug_selector(|| "sidebar-toggle".into()).child(
                     tool("sidebar-toggle", "panel-left", "页面侧栏")
@@ -820,6 +811,7 @@ impl Render for Reader {
             .child(divider())
             .child(
                 tool("prev", "chevron-left", "上一页")
+                    .size(px(28.))
                     .disabled(self.page == 0)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.navigate(this.page - 1);
@@ -863,7 +855,7 @@ impl Render for Reader {
                     })),
             )
         };
-        bar = bar
+        let pages = pages
             .child(page_number)
             .child(
                 div()
@@ -872,15 +864,18 @@ impl Render for Reader {
             )
             .child(
                 tool("next", "chevron-right", "下一页")
+                    .size(px(28.))
                     .disabled(self.page + 1 >= self.count)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.navigate(this.page + 1);
                         cx.notify();
                     })),
-            )
+            );
+        let zoom = group()
             .child(divider())
             .child(
                 tool("out", "minus", "缩小")
+                    .size(px(28.))
                     .disabled(self.zoom <= 0.25)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.zoom = (this.zoom / 1.25).max(0.25);
@@ -901,42 +896,61 @@ impl Render for Reader {
             )
             .child(
                 tool("in", "plus", "放大")
+                    .size(px(28.))
                     .disabled(self.zoom >= 4.)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.zoom = (this.zoom * 1.25).min(4.);
                         cx.notify();
                     })),
-            )
-            .child(div().flex_1())
+            );
+        let actions = group()
+            .flex_1()
+            .justify_end()
+            .max_w_full()
+            .when(self.find_open, |el| el.flex_basis(px(268.)).min_w_0())
             .when(self.find_open, |el| el.child(self.find_bar(window, cx)))
             .when(!self.find_open, |el| {
                 el.child(
                     tool("show-find", "search", "在 PDF 中查找")
                         .on_click(cx.listener(|this, _, w, cx| this.open_find(w, cx))),
                 )
-            });
-        bar = bar.child(
-            tool("pdf-markup-toggle", "pencil", "展开或收起标注工具")
-                .debug_selector(|| "pdf-markup-toggle".into())
-                .selected(self.markup_open)
-                .toggled(self.markup_open)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.markup_open = !this.markup_open;
-                    if !this.markup_open {
-                        this.tool = MarkTool::Select;
-                        this.pen_stroke.clear();
-                        this.area_preview = None;
-                        this.area_dragging = false;
-                    }
-                    window.focus(&this.focus, cx);
-                    cx.notify();
-                })),
-        );
-        bar = bar.child(
-            tool("pdf-reading-mode", "file-markdown", "阅读 Markdown 附件")
-                .debug_selector(|| "pdf-reading-mode".into())
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(RequestMarkdown))),
-        );
+            })
+            .child(
+                tool("pdf-markup-toggle", "pencil", "展开或收起标注工具")
+                    .debug_selector(|| "pdf-markup-toggle".into())
+                    .selected(self.markup_open)
+                    .toggled(self.markup_open)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.markup_open = !this.markup_open;
+                        if !this.markup_open {
+                            this.tool = MarkTool::Select;
+                            this.pen_stroke.clear();
+                            this.area_preview = None;
+                            this.area_dragging = false;
+                        }
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                tool("pdf-reading-mode", "file-markdown", "阅读 Markdown 附件")
+                    .debug_selector(|| "pdf-reading-mode".into())
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RequestMarkdown))),
+            );
+        let bar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .flex_shrink_0()
+            .bg(palette.background)
+            .border_b_1()
+            .border_color(palette.border)
+            .child(pages)
+            .child(zoom)
+            .child(actions);
         let mut content = div().mx_auto().relative().w(px(logical)).h(px(self
             .layout
             .as_ref()

@@ -212,7 +212,7 @@ impl Reader {
 
     fn markup_tools(&self, cx: &Context<Self>) -> Div {
         let palette = crate::theme::palette(!Theme::global(cx).is_dark());
-        let mut tools = div().flex().items_center().gap(px(2.));
+        let mut tools = div().flex().items_center().gap(px(1.));
         for (id, icon, tip, tool_mode) in [
             (
                 "pdf-select-tool",
@@ -266,6 +266,7 @@ impl Reader {
                     .ghost()
                     .compact()
                     .size(px(26.))
+                    .min_w_0()
                     .p_0()
                     .toggled(self.color == color)
                     .accessibility_label(label)
@@ -301,9 +302,9 @@ impl Reader {
             .py_1()
             .child(tools)
             .child(colors.border_l_1().border_color(palette.border).pl_1())
-            .child(div().flex_1())
             .child(
                 tool("pdf-show-marks", "list", "标注列表")
+                    .ml_auto()
                     .size(px(28.))
                     .selected(self.showing_marks())
                     .toggled(self.showing_marks())

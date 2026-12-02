@@ -78,6 +78,8 @@ fn find_controls_fit_a_narrow_reader_and_keep_keyboard_focus(cx: &mut TestAppCon
     for id in ["prev-match", "next-match", "close-find"] {
         assert!(field.contains(&view.debug_bounds(id).unwrap().center()));
     }
+    let markup = view.debug_bounds("pdf-markup-toggle").unwrap();
+    assert!(field.top() <= markup.center().y && markup.center().y <= field.bottom());
     click(&mut view, "next-match");
     reader
         .update(&mut view, |r, w, cx| {
