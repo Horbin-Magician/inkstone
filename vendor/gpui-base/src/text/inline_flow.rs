@@ -1,5 +1,6 @@
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     ops::Range,
     rc::Rc,
     sync::{Arc, Mutex},
@@ -889,7 +890,8 @@ fn layout_measured_flow(
     let mut max_width = Pixels::ZERO;
     let mut y = Pixels::ZERO;
 
-    for line_range in line_ranges {
+    let mut lines = VecDeque::from(line_ranges);
+    while let Some(line_range) = lines.pop_front() {
         let mut line_fragments = Vec::new();
         let mut line_width = Pixels::ZERO;
         // `LineLayout` is the metric source used by the text paint path. Its
@@ -1031,6 +1033,26 @@ fn layout_measured_flow(
             item_start = item_end;
         }
 
+        // The wrapper estimates character advances. Native shaping can give
+        // the same CJK punctuation a different width in context.
+        if let Some(limit) = wrap_width
+            && line_width > limit
+            && let Some(split) = fitting_break(&line_fragments, limit, text_style, window)
+        {
+            let split = line_range.start + split;
+            let suffix = split..line_range.end;
+            if let Some(next) = lines.front_mut()
+                && next.start == suffix.end
+                && suffix.len() <= next.len()
+            {
+                next.start = split;
+            } else {
+                lines.push_front(suffix);
+            }
+            lines.push_front(line_range.start..split);
+            continue;
+        }
+
         let mut x = Pixels::ZERO;
         for mut fragment in line_fragments {
             // Give a text run's glyph box equal leading on both sides, as
@@ -1103,6 +1125,59 @@ fn layout_measured_flow(
         size: size(max_width, y),
         wrap_width,
     }
+}
+
+/// Return a byte boundary inside the row. Keep images and objects whole,
+/// and allow a single oversized grapheme to occupy a row by itself.
+fn fitting_break(
+    fragments: &[LineFragmentLayout],
+    mut remaining: Pixels,
+    style: &TextStyle,
+    window: &mut Window,
+) -> Option<usize> {
+    let mut offset = 0;
+    for fragment in fragments {
+        if fragment.size.width > remaining {
+            if let LineFragmentKind::Text {
+                text,
+                font_size,
+                highlights,
+                ..
+            } = &fragment.kind
+            {
+                let runs = text_runs(text.len(), style, highlights);
+                let shaped = shape_line(text.clone(), *font_size, &runs, window);
+                let padding = fragment.size.width - shaped.width();
+                // Keep inline code intact when it fits on a fresh row.
+                if offset == 0 || padding == Pixels::ZERO {
+                    let fit = shaped
+                        .index_for_x(remaining - padding)
+                        .unwrap_or(text.len());
+                    let boundary = text
+                        .grapheme_indices(true)
+                        .map(|(ix, _)| ix)
+                        .take_while(|&ix| ix <= fit)
+                        .last()
+                        .unwrap_or(0);
+                    if boundary > 0 {
+                        return Some(offset + boundary);
+                    }
+                    if offset == 0 {
+                        let end = text.graphemes(true).next()?.len();
+                        if end < text.len() {
+                            return Some(end);
+                        }
+                    }
+                }
+            }
+            if offset > 0 {
+                return Some(offset);
+            }
+        }
+        remaining -= fragment.size.width;
+        offset += fragment.source_range.len();
+    }
+    None
 }
 
 /// The rounded box behind a code span, relative to the fragment: centered on
@@ -1750,6 +1825,49 @@ mod tests {
             "the trailing word wraps to a second line: {text_lines:?}"
         );
     }
+    #[test]
+    fn underestimated_text_reflows_at_graphemes_without_losing_the_tail() {
+        use super::super::inline::test_fonts::{BODY, WideMonoTextSystem};
+        use gpui::{Empty, FontWeight, HighlightStyle, TestApp};
+        let mut app = TestApp::with_text_system(Arc::new(WideMonoTextSystem));
+        let mut window = app.open_window(|_, _| Empty);
+        let text = "全量重算，慢速迭代 👩‍💻 e\u{301} 1,553 ms";
+        let items = [MeasureItem::Text {
+            text: text.into(),
+            links: vec![],
+            // The estimator uses body advances, but the shaped run is wider.
+            highlights: vec![(
+                0..text.len(),
+                HighlightStyle {
+                    font_weight: Some(FontWeight::BOLD),
+                    ..Default::default()
+                }
+                .into(),
+            )],
+        }];
+        let style = TextStyle {
+            font_family: BODY.into(),
+            font_size: px(10.).into(),
+            ..Default::default()
+        };
+        window.update(|_, window, cx| {
+            let layout = layout_flow(&items, &[None], &style, Some(px(40.)), window, cx);
+            assert!(layout.size.width <= px(40.));
+            let mut rendered = String::new();
+            for fragment in layout.fragments {
+                let PositionedFragment::Text { text: part, .. } = fragment else {
+                    unreachable!()
+                };
+                assert!(
+                    text.grapheme_indices(true)
+                        .any(|(ix, _)| ix == rendered.len())
+                );
+                rendered.push_str(&part);
+            }
+            assert_eq!(rendered, text);
+        });
+    }
+
     #[test]
     fn long_inline_code_wraps_in_mixed_flow() {
         use super::super::inline::test_fonts::{BODY, MONO, WideMonoTextSystem};
