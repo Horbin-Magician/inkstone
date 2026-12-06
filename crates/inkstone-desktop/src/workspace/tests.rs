@@ -4462,7 +4462,6 @@ fn automatic_file_reveal_expands_parents_and_can_be_disabled(cx: &mut TestAppCon
             w.sync_index_ui(cx);
             w.add_tab("one/deep/a.md".into(), Some("A".into()), false, window, cx);
             assert!(w.tree.read(cx).index_of(&"one/deep/a.md".into()).is_none());
-            w.ui.prefs.auto_reveal_file = true;
         })
         .unwrap();
     let mut visual = VisualTestContext::from_window(handle.into(), cx);

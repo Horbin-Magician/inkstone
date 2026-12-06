@@ -207,7 +207,7 @@ impl Default for Preferences {
             always_update_links: false,
             link_format: Default::default(),
             use_markdown_links: false,
-            auto_reveal_file: false,
+            auto_reveal_file: true,
             light: false,
             theme: ThemeMode::System,
             font_size: 16.,
@@ -668,7 +668,7 @@ mod tests {
         assert!(p.left_open);
         assert!(!p.always_update_links);
         assert!(!p.use_markdown_links);
-        assert!(!p.auto_reveal_file);
+        assert!(p.auto_reveal_file);
         assert!(p.show_inline_title);
         assert!(p.show_view_header);
         assert!(p.show_indent_guides);
@@ -717,7 +717,7 @@ mod tests {
             .insert("code".into(), crate::properties::Kind::Text);
         prefs.always_update_links = true;
         prefs.use_markdown_links = true;
-        prefs.auto_reveal_file = true;
+        prefs.auto_reveal_file = false;
         prefs.show_inline_title = false;
         prefs.show_view_header = false;
         prefs.link_format = crate::locations::LinkFormat::Relative;
@@ -781,7 +781,7 @@ mod tests {
         );
         assert!(Preferences::load(&path).always_update_links);
         assert!(Preferences::load(&path).use_markdown_links);
-        assert!(Preferences::load(&path).auto_reveal_file);
+        assert!(!Preferences::load(&path).auto_reveal_file);
         assert!(!Preferences::load(&path).show_inline_title);
         assert!(!Preferences::load(&path).show_view_header);
         assert_eq!(

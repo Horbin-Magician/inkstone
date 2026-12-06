@@ -687,23 +687,6 @@ impl Workspace {
                             )
                         })
                         .child(
-                            tool("reveal", "locate", "自动显示当前文件")
-                                .rounded(px(7.))
-                                .when(self.ui.prefs.auto_reveal_file, |s| {
-                                    s.bg(colors.selected).text_color(colors.accent)
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.ui.prefs.auto_reveal_file =
-                                        !this.ui.prefs.auto_reveal_file;
-                                    this.ui.last_revealed_file = None;
-                                    if this.ui.prefs.auto_reveal_file {
-                                        this.reveal_current_file(cx);
-                                    }
-                                    this.persist_workspace(cx);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
                             tool("collapse", "fold-vertical", "折叠所有文件夹").on_click(
                                 cx.listener(|this, _, _, cx| {
                                     this.ui.prefs.expanded_folders.clear();
