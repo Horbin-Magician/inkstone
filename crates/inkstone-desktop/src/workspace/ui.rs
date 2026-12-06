@@ -2245,11 +2245,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.ui.tree_name.is_none()
-            && self.ui.prefs.auto_reveal_file
-            && self.ui.prefs.left_open
-            && self.ui.left_mode == 0
-        {
+        if self.ui.tree_name.is_none() && self.ui.prefs.left_open && self.ui.left_mode == 0 {
             let key = self
                 .active
                 .and_then(|i| self.tabs.get(i))
@@ -2260,7 +2256,6 @@ impl Render for Workspace {
             } else if self.ui.last_revealed_file != key {
                 cx.defer_in(_window, |this, _, cx| {
                     if this.ui.tree_name.is_none()
-                        && this.ui.prefs.auto_reveal_file
                         && this.ui.prefs.left_open
                         && this.ui.left_mode == 0
                     {

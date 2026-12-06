@@ -29,7 +29,6 @@ fn expanded_folder_list_opens_files_and_existing_tabs(cx: &mut TestAppContext) {
             w.ui.folders = vec!["folder".into()];
             w.ui.prefs.left_open = true;
             w.ui.prefs.default_reading = false;
-            w.ui.prefs.auto_reveal_file = true;
             w.add_tab("root.md".into(), Some("root.md".into()), false, window, cx);
             w.sync_index_ui(cx);
         })
@@ -4450,7 +4449,7 @@ fn bulk_tab_closing_preserves_pins_anchor_and_conflicts(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn automatic_file_reveal_expands_parents_and_can_be_disabled(cx: &mut TestAppContext) {
+fn automatic_file_reveal_expands_parents_and_follows_the_active_file(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let handle = cx.add_window(Workspace::new);
     handle
@@ -4480,7 +4479,6 @@ fn automatic_file_reveal_expands_parents_and_can_be_disabled(cx: &mut TestAppCon
                     .replace('\\', "/"),
                 "one/deep/a.md"
             );
-            w.ui.prefs.auto_reveal_file = false;
             w.add_tab("two/b.md".into(), Some("B".into()), false, window, cx);
         })
         .unwrap();
@@ -4497,7 +4495,7 @@ fn automatic_file_reveal_expands_parents_and_can_be_disabled(cx: &mut TestAppCon
                     .unwrap()
                     .id
                     .replace('\\', "/"),
-                "one/deep/a.md"
+                "two/b.md"
             );
             w.ui.prefs.left_open = false;
             w.ui.left_mode = 1;
@@ -4515,7 +4513,6 @@ fn automatic_file_reveal_expands_parents_and_can_be_disabled(cx: &mut TestAppCon
                     .replace('\\', "/"),
                 "two/b.md"
             );
-            assert!(!w.ui.prefs.auto_reveal_file);
         })
         .unwrap();
 }
