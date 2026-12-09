@@ -43,6 +43,10 @@ objc2.workspace = true
 objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "=0.6.2"
+windows-sys = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
 [dev-dependencies]
 gpui-base = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }

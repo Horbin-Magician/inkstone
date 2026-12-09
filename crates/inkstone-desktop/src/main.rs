@@ -13,6 +13,8 @@ mod shortcuts;
 #[cfg(test)]
 mod test_support;
 mod theme;
+#[cfg(windows)]
+mod windows_frame;
 mod workspace;
 use gpui::{prelude::*, *};
 use gpui_component::Root;

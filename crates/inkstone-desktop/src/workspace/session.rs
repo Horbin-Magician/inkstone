@@ -4,6 +4,8 @@ use super::*;
 
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        #[cfg(windows)]
+        crate::windows_frame::install(window);
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("新笔记名称.md"));
         let tree = cx.new(|cx| TreeState::new(cx));
         let tree_subscription = cx.subscribe(
