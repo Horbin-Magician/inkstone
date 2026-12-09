@@ -123,13 +123,13 @@ impl SaveImage {
 }
 
 fn report_error(error: anyhow::Error, window: &mut Window, cx: &mut App) {
-    let _ = window.prompt(
+    drop(window.prompt(
         PromptLevel::Warning,
         "图片操作失败",
         Some(&error.to_string()),
         &["好"],
         cx,
-    );
+    ));
 }
 
 fn preview_pixels(
