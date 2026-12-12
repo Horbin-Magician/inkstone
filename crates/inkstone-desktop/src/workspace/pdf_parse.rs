@@ -138,10 +138,27 @@ impl Workspace {
                     attachment_version(&full)? == attachment_stamp,
                     "解析期间 Markdown 附件已更改，请重新解析"
                 );
-                attachment.persist(full)?;
+                anyhow::ensure!(
+                    this.file_writes.can_start_exclusive_operation(),
+                    "正在处理文件，请稍后重试"
+                );
+                let output = publish_markdown(
+                    vault,
+                    &attachment_path,
+                    attachment,
+                    attachment_stamp.is_some(),
+                    |candidate| this.tabs.iter().any(|tab| tab.path == candidate),
+                )?;
                 this.refresh_requested = true;
-                this.notifications
-                    .publish(format!("已生成 Markdown 附件 · {}", target.display()));
+                if output == attachment_path {
+                    this.notifications
+                        .publish(format!("已生成 Markdown 附件 · {}", target.display()));
+                } else {
+                    this.structure_changed = true;
+                    this.schedule_auto_sync(true);
+                    this.notifications
+                        .publish(format!("保留原附件，新解析稿已另存为 {}", output.display()));
+                }
                 Ok(())
             },
             move |this, w, cx| this.parse_pdf(retry.clone(), w, cx),
@@ -261,6 +278,34 @@ impl Workspace {
     }
 }
 
+// A previously generated attachment may have become a hand-edited note.
+// Never replace it, including when two windows finish their first parse together.
+fn publish_markdown(
+    vault: &Vault,
+    attachment: &Path,
+    mut staged: tempfile::NamedTempFile,
+    existing: bool,
+    reserved: impl Fn(&Path) -> bool,
+) -> anyhow::Result<PathBuf> {
+    if !existing {
+        staged.persist_noclobber(vault.path(attachment)?)?;
+        return Ok(attachment.to_owned());
+    }
+    let stem = inkstone_core::properties::copy_stem(attachment);
+    for serial in 1u64.. {
+        let path = attachment.with_file_name(format!("{stem}-{serial}.md"));
+        if reserved(&path) {
+            continue;
+        }
+        match staged.persist_noclobber(vault.path(&path)?) {
+            Ok(_) => return Ok(path),
+            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => staged = e.file,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    unreachable!()
+}
+
 fn attachment_version(path: &Path) -> std::io::Result<Option<(std::time::SystemTime, u64)>> {
     match std::fs::metadata(path) {
         Ok(meta) => Ok(Some((meta.modified()?, meta.len()))),
@@ -325,6 +370,38 @@ fn stage_markdown(
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn reparse_keeps_edits_and_never_clobbers_another_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir(&root).unwrap();
+        let vault = Vault::open(&root, dir.path().join("recovery")).unwrap();
+        let path = inkstone_core::properties::parsed_markdown(Path::new("paper.pdf"));
+        let staged = || {
+            let file = tempfile::NamedTempFile::new_in(&root).unwrap();
+            std::fs::write(file.path(), "new").unwrap();
+            file
+        };
+        assert_eq!(
+            publish_markdown(&vault, &path, staged(), false, |_| false).unwrap(),
+            path
+        );
+        std::fs::write(root.join(&path), "edited").unwrap();
+        assert!(publish_markdown(&vault, &path, staged(), false, |_| false).is_err());
+        std::fs::write(root.join("paper-解析稿-1.md"), "other").unwrap();
+        let output = publish_markdown(&vault, &path, staged(), true, |p| {
+            p == Path::new("paper-解析稿-2.md")
+        })
+        .unwrap();
+        assert_eq!(output, Path::new("paper-解析稿-3.md"));
+        assert_eq!(vault.read(&output).unwrap().unwrap(), "new");
+        assert_eq!(vault.read(&path).unwrap().unwrap(), "edited");
+        assert_eq!(
+            std::fs::read(root.join("paper-解析稿-1.md")).unwrap(),
+            b"other"
+        );
+    }
 
     #[test]
     fn paper_title_reads_the_attachment_sidecar() {
