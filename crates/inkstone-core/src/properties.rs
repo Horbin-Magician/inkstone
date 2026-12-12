@@ -14,6 +14,14 @@ pub fn sidecar(file: &std::path::Path) -> std::path::PathBuf {
     adjacent(file, ".properties.yaml")
 }
 
+pub fn annotations(file: &std::path::Path) -> std::path::PathBuf {
+    adjacent(file, ".annotations.json")
+}
+
+pub fn reading_position(file: &std::path::Path) -> std::path::PathBuf {
+    annotations(file).with_extension("position")
+}
+
 /// Self-contained Markdown produced by parsing this attachment.
 pub fn parsed_markdown(file: &std::path::Path) -> std::path::PathBuf {
     adjacent(file, ".parsed.md")

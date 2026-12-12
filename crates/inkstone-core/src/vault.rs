@@ -995,6 +995,8 @@ fn move_with_properties(source: &Path, dest: &Path) -> io::Result<()> {
         for sidecar in [
             crate::properties::sidecar,
             crate::properties::parsed_markdown,
+            crate::properties::annotations,
+            crate::properties::reading_position,
         ] {
             let before = sidecar(source);
             let after = sidecar(dest);
@@ -1253,6 +1255,35 @@ mod tests {
             assert_eq!(s.1.read(note).unwrap().as_deref(), Some(text));
         }
     }
+    #[test]
+    fn pdf_marks_follow_rename_trash_and_restore_without_overwriting_existing_marks() {
+        use crate::properties::{annotations, reading_position};
+        let s = Sandbox::new();
+        let vault = &s.1;
+        let old = Path::new("paper.pdf");
+        let new = Path::new("nested/renamed.pdf");
+        let before = vault.root.join(old);
+        let after = vault.root.join(new);
+        fs::write(&before, "pdf").unwrap();
+        fs::write(annotations(&before), "marks").unwrap();
+        fs::write(reading_position(&before), "page").unwrap();
+        fs::create_dir_all(after.parent().unwrap()).unwrap();
+        fs::write(reading_position(&after), "other").unwrap();
+        assert!(vault.rename_file(old, new).is_err());
+        assert_eq!(fs::read(annotations(&before)).unwrap(), b"marks");
+        assert_eq!(fs::read(reading_position(&after)).unwrap(), b"other");
+        fs::remove_file(reading_position(&after)).unwrap();
+        vault.rename_file(old, new).unwrap();
+        assert!(!annotations(&before).exists() && !reading_position(&before).exists());
+        vault.trash_file(new).unwrap();
+        assert!(!annotations(&after).exists() && !reading_position(&after).exists());
+        vault
+            .restore_trash(&vault.trash_entries().unwrap()[0])
+            .unwrap();
+        assert_eq!(fs::read(annotations(&after)).unwrap(), b"marks");
+        assert_eq!(fs::read(reading_position(&after)).unwrap(), b"page");
+    }
+
     #[test]
     fn arbitrary_files_move_and_restore_without_changing_bytes() {
         let s = Sandbox::new();

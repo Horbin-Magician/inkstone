@@ -365,6 +365,13 @@ impl Workspace {
                             if let Some(destination) = relocated(&tab.path) {
                                 if let Some(destination) = destination {
                                     tab.path = destination;
+                                    if let Some(TabPreview::Pdf(reader)) = &tab.preview
+                                        && let Some(vault) = &this.vault
+                                    {
+                                        reader.update(cx, |reader, _| {
+                                            reader.relocate(&vault.root.join(&tab.path))
+                                        });
+                                    }
                                     if tab.attachment_properties.is_some()
                                         && let Some(vault) = &this.vault
                                     {

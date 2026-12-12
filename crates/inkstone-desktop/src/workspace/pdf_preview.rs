@@ -280,6 +280,10 @@ pub(super) struct OutlineLoaded;
 impl EventEmitter<OutlineLoaded> for Reader {}
 
 impl Reader {
+    pub(super) fn relocate(&mut self, path: &Path) {
+        self.store = Store::new(path);
+    }
+
     pub(super) fn new(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (requests, rx) = std::sync::mpsc::channel();
         let (tx, results) = async_channel::bounded(1);

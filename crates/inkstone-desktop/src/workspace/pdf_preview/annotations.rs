@@ -2,7 +2,6 @@
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    ffi::OsString,
     fs::File,
     io::{BufReader, ErrorKind},
     ops::Range,
@@ -74,10 +73,7 @@ pub(super) struct Store(PathBuf);
 
 impl Store {
     pub fn new(pdf: &Path) -> Self {
-        let mut name = OsString::from(".inkstone-");
-        name.push(pdf.file_name().unwrap_or_default());
-        name.push(".annotations.json");
-        Self(pdf.with_file_name(name))
+        Self(inkstone_core::properties::annotations(pdf))
     }
 
     pub(super) fn position(&self) -> super::Position {
