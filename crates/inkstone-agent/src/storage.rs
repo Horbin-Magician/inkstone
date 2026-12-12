@@ -188,7 +188,7 @@ pub fn write<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
     }
     result
 }
-pub fn load_sessions(dir: &Path, vault: &Path) -> Result<Vec<Session>> {
+fn load_sessions(dir: &Path, vault: &Path) -> Result<Vec<Session>> {
     let mut sessions: Vec<Session> = read(&sessions_path(dir, vault))?;
     for session in &mut sessions {
         if matches!(
@@ -205,14 +205,11 @@ pub fn load_sessions(dir: &Path, vault: &Path) -> Result<Vec<Session>> {
     }
     Ok(sessions)
 }
-pub fn sessions_path(dir: &Path, vault: &Path) -> std::path::PathBuf {
+fn sessions_path(dir: &Path, vault: &Path) -> std::path::PathBuf {
     dir.join("agent").join(format!(
         "{}.json",
         crate::tools::hash(&vault.to_string_lossy())
     ))
-}
-pub fn save_sessions(dir: &Path, vault: &Path, sessions: &[Session]) -> Result<()> {
-    write(&sessions_path(dir, vault), sessions)
 }
 pub fn load_secrets(dir: &Path) -> Result<BTreeMap<String, String>> {
     read(&dir.join("agent-secrets.json"))
@@ -254,7 +251,11 @@ mod tests {
             .messages
             .push(message("assistant", "allowed content"));
         let expected = session.history_messages(&narrow, &[], None);
-        save_sessions(dir.path(), vault, &[session, Session::default()]).unwrap();
+        write(
+            &sessions_path(dir.path(), vault),
+            &[session, Session::default()],
+        )
+        .unwrap();
         let mut sessions = load_sessions(dir.path(), vault).unwrap();
         sessions[1].history_messages(&crate::Scope::Vault, &[], None);
         assert_eq!(sessions[0].history_messages(&narrow, &[], None), expected);
@@ -339,10 +340,10 @@ mod tests {
             .recv()
             .unwrap()
             .unwrap();
-        assert!(writer.flush().is_err());
+        assert!(writer.errors.try_recv().is_ok());
         std::fs::remove_dir(&target).unwrap();
         assert_eq!(writer.load(dir.path(), a).unwrap()[0].title, "unsaved");
-        writer.flush().unwrap();
+        drop(writer); // Wait for the retry to reach disk.
         assert_eq!(load_sessions(dir.path(), a).unwrap()[0].title, "unsaved");
         assert_ne!(load_sessions(dir.path(), b).unwrap()[0].title, "unsaved");
     }
@@ -352,16 +353,20 @@ mod tests {
         {
             let writer = SessionWriter::default();
             for i in 0..10 {
-                writer.queue(
+                writer.checkpoint(
                     dir.path(),
                     Path::new("a"),
-                    vec![Session {
+                    vec![Arc::new(Session {
                         title: i.to_string(),
                         ..Default::default()
-                    }],
+                    })],
                 );
             }
-            writer.queue(dir.path(), Path::new("b"), vec![Session::default()]);
+            writer.checkpoint(
+                dir.path(),
+                Path::new("b"),
+                vec![Arc::new(Session::default())],
+            );
         }
         assert_eq!(
             load_sessions(dir.path(), Path::new("a")).unwrap()[0].title,
@@ -390,7 +395,7 @@ mod tests {
             state: RunState::Applying,
             ..Default::default()
         };
-        save_sessions(dir.path(), Path::new("a"), &[session]).unwrap();
+        write(&sessions_path(dir.path(), Path::new("a")), &[session]).unwrap();
         assert_eq!(
             load_sessions(dir.path(), Path::new("a")).unwrap()[0].state,
             RunState::Interrupted
@@ -420,7 +425,7 @@ struct WriteRequest {
 struct PendingWrites {
     queued: BTreeMap<PathBuf, WriteRequest>,
     writing: BTreeMap<PathBuf, Snapshot>,
-    failed: BTreeMap<PathBuf, (Snapshot, String)>,
+    failed: BTreeMap<PathBuf, Snapshot>,
     stopping: bool,
 }
 impl Default for SessionWriter {
@@ -453,13 +458,12 @@ impl Default for SessionWriter {
                     state.writing.remove(&path);
                     if let Err(error) = &result {
                         let _ = tx.send(error.clone());
-                        state.failed.insert(path, (request.snapshot, error.clone()));
+                        state.failed.insert(path, request.snapshot);
                     } else {
                         state.failed.remove(&path);
                     }
                     let _ = request.ack.send(result);
                 }
-                signal.notify_all();
             }
         });
         Self {
@@ -470,9 +474,6 @@ impl Default for SessionWriter {
     }
 }
 impl SessionWriter {
-    pub fn queue(&self, dir: &Path, vault: &Path, sessions: Vec<Session>) {
-        self.checkpoint(dir, vault, sessions.into_iter().map(Arc::new).collect());
-    }
     /// The acknowledgement is specific to this version. A superseded request
     /// disconnects its receiver, so it can never authorize a document write.
     pub fn checkpoint(&self, dir: &Path, vault: &Path, snapshot: Snapshot) -> Checkpoint {
@@ -482,7 +483,7 @@ impl SessionWriter {
             .unwrap_or_else(|e| e.into_inner())
             .queued
             .insert(sessions_path(dir, vault), WriteRequest { snapshot, ack });
-        signal.notify_all();
+        signal.notify_one();
         receiver
     }
     /// Prefer a newer in-memory version over stale disk state on rapid switches.
@@ -495,7 +496,7 @@ impl SessionWriter {
         if let Some(snapshot) = state.writing.get(&path) {
             return Ok(snapshot.clone());
         }
-        if let Some((snapshot, _)) = state.failed.get(&path) {
+        if let Some(snapshot) = state.failed.get(&path) {
             let snapshot = snapshot.clone();
             drop(state);
             self.checkpoint(dir, vault, snapshot.clone());
@@ -506,17 +507,6 @@ impl SessionWriter {
             .into_iter()
             .map(Arc::new)
             .collect())
-    }
-    pub fn flush(&self) -> Result<()> {
-        let (lock, signal) = &*self.shared;
-        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
-        while !state.writing.is_empty() || !state.queued.is_empty() {
-            state = signal.wait(state).unwrap_or_else(|e| e.into_inner());
-        }
-        if let Some((_, error)) = state.failed.values().next() {
-            bail!("{error}");
-        }
-        Ok(())
     }
 }
 impl Drop for SessionWriter {
