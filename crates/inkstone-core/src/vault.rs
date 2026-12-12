@@ -208,10 +208,7 @@ impl Vault {
     ) -> Result<(PathBuf, SaveReceipt), VaultError> {
         self.path(source)?;
         let parent = source.parent().ok_or(VaultError::InvalidPath)?;
-        let stem = source
-            .file_stem()
-            .ok_or(VaultError::InvalidPath)?
-            .to_string_lossy();
+        let stem = crate::properties::copy_stem(source);
         let reserved: std::collections::HashSet<_> = reserved
             .iter()
             .map(|path| crate::index::key(path))
@@ -1436,6 +1433,19 @@ mod tests {
         assert_eq!(s.1.read(source).unwrap().as_deref(), Some("original"));
         assert_eq!(s.1.read(&path).unwrap().as_deref(), Some("draft"));
     }
+    #[test]
+    fn parsed_duplicate_is_a_visible_note() {
+        let s = Sandbox::new();
+        let source = crate::properties::parsed_markdown(Path::new("论文.PDF"));
+        let (copy, _) = s.1.duplicate_note(&source, "校订", &[]).unwrap();
+        assert_eq!(copy, Path::new("论文-解析稿 副本.md"));
+        assert!(s.1.scan().unwrap().contains(&copy));
+        assert_eq!(
+            crate::properties::copy_stem(Path::new("inkstone-notes.md")),
+            "inkstone-notes"
+        );
+    }
+
     #[test]
     fn duplication_preserves_source_and_skips_disk_and_open_document_names() {
         let s = Sandbox::new();

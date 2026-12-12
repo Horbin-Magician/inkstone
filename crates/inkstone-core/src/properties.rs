@@ -41,6 +41,26 @@ pub fn parsed_pdf_source(path: &std::path::Path) -> Option<std::path::PathBuf> {
     Some(path.with_file_name(unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(source) }))
 }
 
+/// A user-created note must not inherit a sidecar's reserved filename.
+pub fn copy_stem(path: &std::path::Path) -> String {
+    let pdf = parsed_pdf_source(path);
+    let stem = pdf
+        .as_deref()
+        .unwrap_or(path)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let stem = stem
+        .trim_start_matches(".inkstone-")
+        .trim_start_matches('.');
+    let stem = if stem.is_empty() { "未命名" } else { stem };
+    if pdf.is_some() {
+        format!("{stem}-解析稿")
+    } else {
+        stem.to_owned()
+    }
+}
+
 fn adjacent(file: &std::path::Path, suffix: &str) -> std::path::PathBuf {
     let mut name = std::ffi::OsString::from(".inkstone-");
     name.push(file.file_name().unwrap_or_default());

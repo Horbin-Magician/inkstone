@@ -124,7 +124,8 @@ impl Workspace {
         if name.is_empty() {
             return false;
         }
-        if name == "."
+        if name.starts_with(".inkstone-")
+            || name == "."
             || name == ".."
             || name.ends_with('.')
             || name.chars().any(char::is_control)

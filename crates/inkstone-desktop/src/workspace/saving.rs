@@ -184,12 +184,7 @@ impl Workspace {
         }
         let document = tab.save.clone();
         let mut path = document.path.borrow().clone();
-        let stem = tab
-            .path
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
+        let stem = inkstone_core::properties::copy_stem(&tab.path);
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()

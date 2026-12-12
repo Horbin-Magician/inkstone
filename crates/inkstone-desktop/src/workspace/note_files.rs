@@ -26,7 +26,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = original.file_stem().unwrap_or_default().to_string_lossy();
+        let name = inkstone_core::properties::copy_stem(original);
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -130,6 +130,16 @@ impl Workspace {
             name.push_str(".md");
         }
         let dest = PathBuf::from(name);
+        if !trash
+            && dest
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with(".inkstone-"))
+        {
+            self.notifications
+                .publish("文件名不能使用内部前缀 .inkstone-".into());
+            cx.notify();
+            return;
+        }
         let path = tab.path.clone();
         let document = tab.save.clone();
         let generation = self.generation;
@@ -247,6 +257,15 @@ impl Workspace {
             name.push_str(".md");
         }
         let path = PathBuf::from(name);
+        if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(".inkstone-"))
+        {
+            self.notifications
+                .publish("文件名不能使用内部前缀 .inkstone-".into());
+            cx.notify();
+            return;
+        }
         if let Err(error) = vault.path(&path) {
             self.notifications.publish(error.to_string());
             cx.notify();
