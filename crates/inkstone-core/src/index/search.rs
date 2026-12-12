@@ -1,6 +1,7 @@
 //! Filename ranking and bounded, ordered full-text search.
 
 use super::{Index, IndexedNote, SearchHit};
+use crate::search::LineCursor;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -17,7 +18,7 @@ impl SearchOrder {
             query,
             order: self.clone(),
             position: 0,
-            last_line: 0,
+            lines: LineCursor::default(),
             complete: true,
             reuse_matches: false,
         }
@@ -32,7 +33,7 @@ pub struct SearchCursor {
     position: usize,
     complete: bool,
     reuse_matches: bool,
-    last_line: usize,
+    lines: LineCursor,
 }
 
 impl SearchCursor {
@@ -54,19 +55,26 @@ impl SearchCursor {
             let Some((path, note, matched)) = self.order.0.get(self.position) else {
                 break;
             };
-            if self.last_line > 0
+            if self.lines.last_line > 0
                 || (self.reuse_matches && *matched)
                 || query.matches(path, &note.text)
             {
                 let before = hits.len();
-                append_note_hits(query, path, note, self.last_line, limit - before, &mut hits);
+                append_note_hits(
+                    query,
+                    path,
+                    note,
+                    &mut self.lines,
+                    limit - before,
+                    &mut hits,
+                );
                 if hits.len() == limit {
-                    self.last_line = hits.last().expect("page is nonempty").line;
+                    self.lines.last_line = hits.last().expect("page is nonempty").line;
                     break;
                 }
             }
             self.position += 1;
-            self.last_line = 0;
+            self.lines = LineCursor::default();
         }
         (!cancelled()).then_some(hits)
     }
@@ -268,7 +276,14 @@ impl Index {
                 continue;
             }
             let remaining = limit - hits.len();
-            append_note_hits(query, path, note, 0, remaining, &mut hits);
+            append_note_hits(
+                query,
+                path,
+                note,
+                &mut LineCursor::default(),
+                remaining,
+                &mut hits,
+            );
             if hits.len() == limit {
                 return (!cancelled()).then_some(hits);
             }
@@ -297,7 +312,7 @@ impl Index {
                     .map(|(path, note, matched)| (path.clone(), note.clone(), matched))
                     .collect(),
             ),
-            last_line: 0,
+            lines: LineCursor::default(),
         })
     }
 
@@ -345,13 +360,16 @@ fn append_note_hits(
     query: &crate::search::Query,
     path: &Path,
     note: &IndexedNote,
-    last_line: usize,
+    lines: &mut LineCursor,
     limit: usize,
     hits: &mut Vec<SearchHit>,
 ) {
-    let title_highlights = query.title_highlights(path, &note.text);
+    let title_highlights = lines
+        .title
+        .get_or_insert_with(|| query.title_highlights(path, &note.text))
+        .clone();
     let before = hits.len();
-    for found in query.matching_lines_after(path, &note.text, last_line, limit) {
+    for found in query.matching_lines_after(path, &note.text, lines, limit) {
         hits.push(SearchHit {
             path: path.to_owned(),
             display_name: None,
@@ -363,7 +381,7 @@ fn append_note_hits(
             title_highlights: title_highlights.clone(),
         });
     }
-    if last_line == 0 && hits.len() == before {
+    if lines.last_line == 0 && hits.len() == before {
         // Any body match already produced a line hit. Metadata-only
         // matches use the first line without running the query again.
         hits.push(SearchHit {
@@ -441,6 +459,60 @@ mod cancellation_tests {
                 )
                 .unwrap();
             assert!(sparse.complete_order().is_none());
+        }
+    }
+
+    #[test]
+    fn page_boundaries_preserve_unicode_scopes_and_multiline_matches() {
+        let mut index = Index::default();
+        index.update(
+            "a.md".into(),
+            "中文 ABC\nabc 中文\n中文 abc\nABC\nabc\n".into(),
+        );
+        for term in [
+            "abc",
+            "中文 OR abc",
+            "line:(中文 abc)",
+            r"/(?m)^abc/",
+            r"/abc\nabc/",
+            "file:a",
+            "ABC",
+        ] {
+            let expected = index
+                .search_limited(term, false, SortBy::Name, false, 100)
+                .unwrap();
+            let mut cursor = index
+                .search_cursor(
+                    crate::search::Query::parse(term).unwrap(),
+                    SortBy::Name,
+                    false,
+                    1,
+                    || false,
+                )
+                .unwrap();
+            for hit in expected {
+                let page = cursor.next_hits(1, || false).unwrap();
+                assert_eq!(page.len(), 1, "{term}");
+                let found = &page[0];
+                assert_eq!(
+                    (
+                        found.line,
+                        found.offset,
+                        found.match_end,
+                        &found.highlights,
+                        &found.excerpt
+                    ),
+                    (
+                        hit.line,
+                        hit.offset,
+                        hit.match_end,
+                        &hit.highlights,
+                        &hit.excerpt
+                    ),
+                    "{term}"
+                );
+            }
+            assert!(cursor.next_hits(1, || false).unwrap().is_empty(), "{term}");
         }
     }
 

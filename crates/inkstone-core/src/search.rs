@@ -166,6 +166,14 @@ pub struct Query {
     groups: Vec<Vec<Term>>,
     expression: Option<group::Expression>,
 }
+/// Retained only for the note that spans two or more result pages.
+#[derive(Default)]
+pub(crate) struct LineCursor {
+    pub last_line: usize,
+    starts: Vec<usize>,
+    pub title: Option<Vec<std::ops::Range<usize>>>,
+}
+
 pub struct LineMatch {
     pub offset: usize,
     pub match_end: usize,
@@ -447,27 +455,31 @@ impl Query {
     }
     /// Only terms from Boolean branches satisfied by the whole document may produce hits.
     pub fn matching_lines(&self, path: &Path, text: &str, limit: usize) -> Vec<LineMatch> {
-        self.matching_lines_after(path, text, 0, limit)
+        self.matching_lines_after(path, text, &mut LineCursor::default(), limit)
     }
 
     pub(crate) fn matching_lines_after(
         &self,
         path: &Path,
         text: &str,
-        last_line: usize,
+        cursor: &mut LineCursor,
         limit: usize,
     ) -> Vec<LineMatch> {
         let patterns = self.patterns(path, text);
         if patterns.is_empty() || limit == 0 {
             return vec![];
         }
-        let starts: Vec<_> = std::iter::once(0)
-            .chain(
-                text.bytes()
-                    .enumerate()
-                    .filter_map(|(i, byte)| (byte == b'\n').then_some(i + 1)),
-            )
-            .collect();
+        let last_line = cursor.last_line;
+        if cursor.starts.is_empty() {
+            cursor.starts.push(0);
+            cursor
+                .starts
+                .extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        }
+        let starts = &cursor.starts;
+        let Some(&resume) = starts.get(last_line) else {
+            return vec![];
+        };
         let snippet = |line: usize, at: usize| {
             let start = starts[line];
             let end = starts.get(line + 1).copied().unwrap_or(text.len());
@@ -484,7 +496,17 @@ impl Query {
             left..right
         };
         let mut matches = std::collections::BTreeMap::<usize, LineMatch>::new();
-        for pattern in patterns {
+        for mut pattern in patterns {
+            if pattern.range.end < resume {
+                continue;
+            }
+            // A single-line literal cannot straddle the resume boundary.
+            // Keep the original scope for regex anchors and multiline matches.
+            if let Some(Pattern::Exact(needle) | Pattern::Text(needle)) = pattern.pattern
+                && !needle.contains('\n')
+            {
+                pattern.range.start = pattern.range.start.max(resume);
+            }
             pattern.visit_ranges(text, |found| {
                 let offset = found.start;
                 let line = starts.partition_point(|start| *start <= offset) - 1;
