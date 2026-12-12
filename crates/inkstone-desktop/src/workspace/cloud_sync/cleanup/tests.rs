@@ -267,7 +267,10 @@ fn exercise_ui(cx: &mut TestAppContext, execute: bool, stale: bool, manual_save:
             if !execute {
                 w.stop_cloud_cleanup(cx);
                 w.stop_cloud_cleanup(cx);
-                assert_eq!(w.file_writes.pending(), 1);
+                // Cancellation is asynchronous. The cleanup and any concurrent
+                // local save keep independent tickets until their callbacks run.
+                assert_eq!(w.file_writes.pending(), 1 + usize::from(manual_save));
+                assert!(!w.file_writes.operation_active());
                 if stale {
                     w.generation += 1;
                     w.ui.cloud_sync.cleanup.message = "new vault".into();
