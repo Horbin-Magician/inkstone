@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
@@ -99,21 +99,34 @@ pub(super) fn download_verified(
     mut file: impl Write,
     check: impl Fn() -> Result<()>,
 ) -> Result<()> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(600))
+    check()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
         .build()?;
-    let mut response = client.get(url).send()?.error_for_status()?;
     let mut hash = Sha256::new();
-    let mut buffer = [0; 65536];
-    loop {
-        check()?;
-        let count = response.read(&mut buffer)?;
-        if count == 0 {
-            break;
+    runtime.block_on(async {
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(20))
+            .read_timeout(Duration::from_secs(60))
+            .timeout(Duration::from_secs(600))
+            .build()?;
+        let download = async {
+            let mut response = client.get(url).send().await?.error_for_status()?;
+            while let Some(chunk) = response.chunk().await? {
+                check()?;
+                file.write_all(&chunk)?;
+                hash.update(&chunk);
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        tokio::pin!(download);
+        loop {
+            tokio::select! {
+                result = &mut download => return result,
+                _ = tokio::time::sleep(Duration::from_millis(100)) => check()?,
+            }
         }
-        file.write_all(&buffer[..count])?;
-        hash.update(&buffer[..count]);
-    }
+    })?;
     ensure!(
         format!("{:x}", hash.finalize()) == expected,
         "组件下载校验失败，请重试"
@@ -121,7 +134,27 @@ pub(super) fn download_verified(
     Ok(())
 }
 
-fn run(mut command: Command, dir: &Path, check: impl Fn() -> Result<()>) -> Result<()> {
+fn run(command: Command, dir: &Path, check: impl Fn() -> Result<()>) -> Result<()> {
+    run_with_timeout(command, dir, check, Duration::from_secs(60 * 60))
+}
+
+fn diagnostic_tail(path: &Path) -> std::io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    let start = file.metadata()?.len().saturating_sub(8192);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(8192).read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn run_with_timeout(
+    mut command: Command,
+    dir: &Path,
+    check: impl Fn() -> Result<()>,
+    timeout: Duration,
+) -> Result<()> {
+    check()?;
+    let started = std::time::Instant::now();
     let log = dir.join("stderr.log");
     #[cfg(windows)]
     {
@@ -135,14 +168,17 @@ fn run(mut command: Command, dir: &Path, check: impl Fn() -> Result<()>) -> Resu
         .stderr(fs::File::create(&log)?)
         .spawn()?;
     loop {
-        if let Err(error) = check() {
+        if let Err(error) = check().and_then(|_| {
+            ensure!(started.elapsed() < timeout, "PDF 组件运行超时，请重试");
+            Ok(())
+        }) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(error);
         }
         if let Some(status) = child.try_wait()? {
             if !status.success() {
-                let diagnostic = fs::read_to_string(log).unwrap_or_default();
+                let diagnostic = diagnostic_tail(&log).unwrap_or_default();
                 anyhow::bail!(
                     "组件运行失败（{status}） {}",
                     diagnostic
@@ -210,4 +246,36 @@ pub(super) fn extract(
     command.arg(path);
     run(command, dir.path(), check)?;
     Ok(fs::read_to_string(output)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stalled_download_observes_cancellation() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let started = std::time::Instant::now();
+        let result = download_verified(&url, "", std::io::sink(), || {
+            ensure!(started.elapsed() < Duration::from_millis(180), "cancelled");
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err().to_string(), "cancelled");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn deadline_reaps_process_and_diagnostics_are_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("diagnostic");
+        fs::write(&log, format!("{}end", "x".repeat(10000))).unwrap();
+        let tail = diagnostic_tail(&log).unwrap();
+        assert_eq!(tail.len(), 8192);
+        assert!(tail.ends_with("end"));
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.arg("--list");
+        let error = run_with_timeout(command, dir.path(), || Ok(()), Duration::ZERO).unwrap_err();
+        assert!(error.to_string().contains("超时"));
+    }
 }
