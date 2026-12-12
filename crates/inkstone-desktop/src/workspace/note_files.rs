@@ -38,7 +38,7 @@ impl Workspace {
         self.notifications
             .publish("恢复内容已打开为新笔记，原文件与恢复记录均保留。".into());
         let id = self.tabs.last().unwrap().id;
-        self.save_restored_copy(id, window, cx);
+        self.save_one(id, window, cx);
         cx.notify();
     }
     pub(super) fn manage_note(&mut self, trash: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -277,7 +277,7 @@ impl Workspace {
             return;
         }
         self.add_tab(path, None, true, window, cx);
-        self.save_all(window, cx);
+        self.save_current(window, cx);
     }
     pub(super) fn focus_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.vault.is_none() {

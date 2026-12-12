@@ -92,6 +92,7 @@ actions!(
         AgentPolish,
         AgentSummary,
         Save,
+        SaveAll,
         OpenVault,
         QuickOpen,
         FullSearch,

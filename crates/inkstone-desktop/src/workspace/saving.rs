@@ -16,14 +16,23 @@ impl Workspace {
     pub(super) fn save_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_pending_note(None, window, cx);
     }
-    pub(super) fn save_restored_copy(
-        &mut self,
-        id: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn save_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active.and_then(|index| self.tabs.get(index))
+            && tab.preview.is_none()
+            && !tab.path.as_os_str().is_empty()
+        {
+            self.save_one(tab.id, window, cx);
+        }
+    }
+    pub(super) fn save_one(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.file_writes.operation_active() || self.has_pending_input(id, window, cx) {
+            return;
+        }
         self.flush_document_views(window, cx);
-        self.save_pending_note(Some(id), window, cx);
+        if let Some(tab) = self.tabs.iter().find(|t| t.id == id) {
+            tab.save.persistence.retry();
+            self.save_pending_note(Some(id), window, cx);
+        }
     }
     fn save_pending_note(
         &mut self,
@@ -160,6 +169,12 @@ impl Workspace {
         }
     }
     pub(super) fn save_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.file_writes.operation_active() || self.vault.is_none() {
+            self.notifications
+                .publish("请等待文件操作完成后再另存。".into());
+            cx.notify();
+            return;
+        }
         if self
             .active
             .and_then(|i| self.tabs.get(i))
@@ -193,7 +208,7 @@ impl Workspace {
         self.relocate_document(&document, path);
         document.persistence.prepare_copy();
         self.sync_reference_contexts(cx);
-        self.save_all(window, cx);
+        self.save_one(id, window, cx);
         cx.notify();
     }
 }
@@ -202,6 +217,46 @@ impl Workspace {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[gpui::test]
+    fn current_save_and_copy_leave_other_drafts_untouched(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir(&root).unwrap();
+        let vault = Vault::open(&root, dir.path().join("recovery")).unwrap();
+        let handle = cx.add_window(Workspace::new);
+        handle
+            .update(cx, |w, window, cx| {
+                w.vault = Some(vault);
+                w.add_tab("other.md".into(), None, true, window, cx);
+                w.add_tab("current.md".into(), None, true, window, cx);
+                w.execute_command(4, window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert!(root.join("current.md").exists());
+        assert!(!root.join("other.md").exists());
+        let copy = handle
+            .update(cx, |w, window, cx| {
+                let ticket = w.file_writes.begin_operation();
+                w.save_copy(window, cx);
+                assert_eq!(w.tabs[1].path, PathBuf::from("current.md"));
+                w.file_writes.finish(ticket);
+                w.save_copy(window, cx);
+                w.tabs[1].path.clone()
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_ne!(copy, PathBuf::from("current.md"));
+        assert!(root.join(copy).exists());
+        assert!(!root.join("other.md").exists());
+        handle
+            .update(cx, |w, window, cx| w.execute_command(117, window, cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(root.join("other.md").exists());
+    }
 
     #[gpui::test]
     fn recovery_write_failure_respects_workspace_generation(cx: &mut TestAppContext) {

@@ -478,7 +478,7 @@ impl Workspace {
             self.ui.close_pending.insert(tab.id);
             self.notifications
                 .publish("正在保存，成功后关闭标签…".into());
-            self.save_all(window, cx);
+            self.save_one(tab.id, window, cx);
             cx.notify();
             return;
         }

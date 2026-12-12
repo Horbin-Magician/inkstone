@@ -8,7 +8,8 @@ pub(super) const COMMANDS: &[(usize, &str, &str)] = &[
     (1, "打开另一个笔记库", "Ctrl+Shift+O"),
     (2, "快速切换", "Ctrl+O"),
     (3, "搜索所有文件", "Ctrl+Shift+F"),
-    (4, "保存当前更改", "Ctrl+S"),
+    (4, "保存当前笔记", "Ctrl+S"),
+    (117, "保存全部", ""),
     (5, "关闭当前标签页", "Ctrl+W"),
     (6, "切换阅读视图", "Ctrl+E"),
     (7, "切换源码模式", ""),
@@ -401,7 +402,8 @@ impl Workspace {
             1 => self.choose_vault(window, cx),
             2 => self.focus_search(false, window, cx),
             3 => self.focus_search(true, window, cx),
-            4 => self.save_all(window, cx),
+            4 => self.save_current(window, cx),
+            117 => self.save_all(window, cx),
             5 => self.close_tab(window, cx),
             6 | 7 => {
                 if let Some(pane) = self.current_pane() {

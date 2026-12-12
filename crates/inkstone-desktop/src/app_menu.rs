@@ -134,6 +134,7 @@ fn menu_bindings(mut hotkeys: impl FnMut(usize) -> Vec<String>) -> Bindings {
     command!(17, ReopenTab);
     command!(5, CloseTab);
     command!(4, Save);
+    command!(117, SaveAll);
     command!(8, RenameNote);
     command!(3, FullSearch);
     command!(24, Bold);
@@ -191,7 +192,8 @@ fn install_menus(cx: &App) {
             MenuItem::action("重新打开关闭的标签页", workspace::ReopenTab),
             MenuItem::action("关闭标签页", workspace::CloseTab),
             MenuItem::separator(),
-            MenuItem::action("保存全部", workspace::Save),
+            MenuItem::action("保存当前笔记", workspace::Save),
+            MenuItem::action("保存全部", workspace::SaveAll),
             MenuItem::action("重命名笔记", workspace::RenameNote),
         ]),
         Menu::new("编辑").items([

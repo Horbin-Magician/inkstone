@@ -161,7 +161,7 @@ impl Workspace {
                         self.views.secondary_focused = false;
                     }
                     self.add_tab(path, None, true, window, cx);
-                    self.save_all(window, cx);
+                    self.save_current(window, cx);
                 }
             }
             Resolution::Ambiguous(paths) => {
