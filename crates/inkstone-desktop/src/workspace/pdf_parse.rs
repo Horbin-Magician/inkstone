@@ -138,10 +138,7 @@ impl Workspace {
                     attachment_version(&full)? == attachment_stamp,
                     "解析期间 Markdown 附件已更改，请重新解析"
                 );
-                anyhow::ensure!(
-                    this.file_writes.can_start_exclusive_operation(),
-                    "正在处理文件，请稍后重试"
-                );
+                this.file_writes.check_attachment_write()?;
                 let output = publish_markdown(
                     vault,
                     &attachment_path,

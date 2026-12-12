@@ -894,6 +894,7 @@ impl Workspace {
                         s.replace_all(updated, w, cx);
                     });
                 } else {
+                    self.file_writes.check_attachment_write()?;
                     let properties = tab
                         .attachment_properties
                         .as_mut()
@@ -942,6 +943,7 @@ impl Workspace {
                             && !tab.save.persistence.has_conflict(),
                         "请先完成输入并处理笔记冲突。"
                     );
+                    let id = tab.id;
                     let editor = tab.save.editor.clone();
                     anyhow::ensure!(
                         editor.read(cx).value().as_ref() == before,
@@ -949,7 +951,7 @@ impl Workspace {
                     );
                     editor.update(cx, |s, cx| s.replace_all(updated, w, cx));
                     self.document_changed(editor, w, cx);
-                    self.save_pending(w, cx);
+                    self.save_one(id, w, cx);
                 } else {
                     let vault = self
                         .vault

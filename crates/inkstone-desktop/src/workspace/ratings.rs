@@ -79,11 +79,12 @@ impl Workspace {
                 !self.has_pending_input(tab.id, window, cx) && !tab.save.persistence.has_conflict(),
                 "请先完成输入并处理笔记冲突。"
             );
+            let id = tab.id;
             let editor = tab.save.editor.clone();
             let text = rated_text(&editor.read(cx).value(), units, false)?;
             editor.update(cx, |state, cx| state.replace_all(text, window, cx));
             self.document_changed(editor, window, cx);
-            self.save_pending(window, cx);
+            self.save_one(id, window, cx);
         } else {
             let vault = self
                 .vault

@@ -298,12 +298,13 @@ impl Workspace {
         if self.refresh_requested && !self.refreshing {
             self.refresh(window, cx);
         }
-        // Only continue saves required by an explicit close or navigation request.
-        if self.ui.window_close_requested
-            || !self.ui.close_pending.is_empty()
-            || self.pending_navigation.is_some()
-        {
+        // Navigation saves its own source. Closing a tab must not flush unrelated drafts.
+        if self.ui.window_close_requested {
             self.save_pending(window, cx);
+        } else if !self.ui.close_pending.is_empty() {
+            for id in self.ui.close_pending.clone() {
+                self.save_pending_note(Some(id), window, cx);
+            }
         }
         self.tick_drafts(cx);
         if self.ui.search_drafts_changed {

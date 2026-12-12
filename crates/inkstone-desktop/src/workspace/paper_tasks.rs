@@ -89,6 +89,7 @@ impl Workspace {
             .and_then(|s| s.as_deref())
             != Some(&result.source)
         {
+            self.file_writes.check_attachment_write()?;
             result.properties.save(result.source)?;
             self.folder_metadata = Default::default();
 

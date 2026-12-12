@@ -219,7 +219,9 @@ impl Workspace {
         self.pending_jump = jump;
         self.apply_jump(window, cx);
         self.ui.close_pending.remove(&pending.source);
-        self.save_pending(window, cx);
+        if retain_document {
+            self.save_pending_note(Some(pending.source), window, cx);
+        }
         self.persist_workspace(cx);
         cx.notify();
     }

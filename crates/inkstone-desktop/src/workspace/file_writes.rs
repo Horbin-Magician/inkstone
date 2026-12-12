@@ -17,6 +17,13 @@ pub(super) struct Ticket {
 }
 
 impl FileWrites {
+    /// A synchronous sidecar commit runs to completion in one UI callback.
+    /// Other note saves may proceed, while moves and sync exclude publication.
+    pub fn check_attachment_write(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.operation_active(), "文件操作进行中，请稍后重试。");
+        Ok(())
+    }
+
     pub fn can_start_exclusive_operation(&self) -> bool {
         self.active.is_empty()
     }
@@ -71,6 +78,7 @@ mod tests {
         let mut writes = FileWrites::default();
         let one = writes.begin();
         let two = writes.begin();
+        assert!(writes.check_attachment_write().is_ok());
         assert!(writes.try_begin_exclusive_operation().is_none());
         assert!(writes.finish(two));
         assert!(writes.try_begin_exclusive_operation().is_none());
@@ -78,6 +86,7 @@ mod tests {
         assert!(writes.finish(one));
         let operation = writes.try_begin_exclusive_operation().unwrap();
         assert!(writes.operation_active());
+        assert!(writes.check_attachment_write().is_err());
         assert!(writes.try_begin_exclusive_operation().is_none());
         assert_eq!(writes.pending(), 1);
         assert!(writes.finish(operation));

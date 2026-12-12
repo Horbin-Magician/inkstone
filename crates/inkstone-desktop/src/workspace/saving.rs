@@ -34,7 +34,7 @@ impl Workspace {
             self.save_pending_note(Some(id), window, cx);
         }
     }
-    fn save_pending_note(
+    pub(super) fn save_pending_note(
         &mut self,
         only: Option<usize>,
         window: &mut Window,
@@ -103,6 +103,9 @@ impl Workspace {
             let vault = vault.clone();
             let draft = save.draft.borrow().as_ref().map(|state| state.io.clone());
             let job = super::save_coordinator::SaveJob::new(vault, path, baseline, text, draft);
+            // Independent document saves may overlap, but exclusive operations
+            // must wait for the worker even if the originating view disappears.
+            let ticket = self.file_writes.begin();
             let task = cx.background_executor().spawn(async move { job.run() });
             cx.spawn_in(window, async move |this, cx| {
                 let super::save_coordinator::SaveOutcome {
@@ -110,6 +113,7 @@ impl Workspace {
                     cleanup_error: cleanup,
                 } = task.await;
                 let _ = this.update_in(cx, |this, window, cx| {
+                    this.file_writes.finish(ticket);
                     if this.generation != generation {
                         return;
                     }
@@ -232,6 +236,7 @@ mod tests {
                 w.add_tab("other.md".into(), None, true, window, cx);
                 w.add_tab("current.md".into(), None, true, window, cx);
                 w.execute_command(4, window, cx);
+                assert!(!w.file_writes.can_start_exclusive_operation());
             })
             .unwrap();
         cx.run_until_parked();
@@ -239,6 +244,7 @@ mod tests {
         assert!(!root.join("other.md").exists());
         let copy = handle
             .update(cx, |w, window, cx| {
+                assert!(w.file_writes.can_start_exclusive_operation());
                 let ticket = w.file_writes.begin_operation();
                 w.save_copy(window, cx);
                 assert_eq!(w.tabs[1].path, PathBuf::from("current.md"));
