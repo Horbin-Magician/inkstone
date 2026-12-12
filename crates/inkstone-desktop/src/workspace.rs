@@ -3,6 +3,7 @@ mod activity_trace;
 mod agent;
 mod file_drop;
 mod file_sync;
+mod file_undo;
 mod file_writes;
 mod focus_reveal;
 mod folder_list;
@@ -110,6 +111,7 @@ actions!(
         ReopenTab,
         ToggleReading,
         RenameNote,
+        UndoFileOperation,
         Bold,
         Italic,
         InsertLink,
@@ -155,6 +157,7 @@ pub struct Workspace {
     activity_trace: Option<activity_trace::ActivityTrace>,
     settings_save: settings_save::State,
     file_writes: file_writes::FileWrites,
+    file_history: file_undo::FileHistory,
     #[cfg(target_os = "macos")]
     quit_requested: bool,
     vault: Option<Vault>,

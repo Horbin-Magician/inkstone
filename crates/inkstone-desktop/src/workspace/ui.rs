@@ -877,6 +877,7 @@ pub(super) fn icon(name: &str) -> Icon {
         "highlighter" => Some("m13 4 7 7-8 8-7-7zM6 13l-2 5 2 2 5-2M3 21h6"),
         "underline" => Some("M6 3v7a6 6 0 0 0 12 0V3M4 21h16"),
         "type" => Some("M4 7V4h16v3M12 4v16M8 20h8"),
+        "undo" => Some("M9 4 4 9l5 5M4 9h10a6 6 0 0 1 0 12h-3"),
         "pencil" => Some("M16 3l5 5-13 13H3v-5zM13 6l5 5"),
         "message-square-plus" => {
             Some("M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM12 7v6M9 10h6")
@@ -1359,14 +1360,31 @@ impl Workspace {
         if self.file_writes.operation_active() {
             return;
         }
-        let Some(vault) = self.vault.clone() else {
-            return;
-        };
         let Some(entry) = self.ui.trash.get(i).cloned() else {
             return;
         };
+        self.restore_entry(entry, false, window, cx);
+    }
+
+    pub(super) fn restore_entry(
+        &mut self,
+        entry: inkstone_core::vault::TrashEntry,
+        undo: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
         let generation = self.generation;
-        let write_ticket = self.file_writes.begin();
+        let write_ticket = if undo {
+            let Some(ticket) = self.file_writes.try_begin_exclusive_operation() else {
+                return;
+            };
+            ticket
+        } else {
+            self.file_writes.begin()
+        };
         let restored = entry.clone();
         let task = cx
             .background_executor()
@@ -1379,10 +1397,12 @@ impl Workspace {
                     return;
                 }
                 this.notifications.publish(match &result {
+                    Ok(()) if undo => format!("已撤回删除：{}", entry.original.display()),
                     Ok(()) => "文件已恢复到原目录".into(),
                     Err(e) => e.to_string(),
                 });
                 if result.is_ok() {
+                    this.file_history.restored(&entry.stored);
                     // Restored entries can be attachments as well as notes.
                     this.structure_changed = true;
                     this.changed_paths.insert(entry.original);
@@ -1390,7 +1410,9 @@ impl Workspace {
                 }
                 this.refresh_requested = true;
                 this.refresh(window, cx);
-                this.refresh_trash(cx);
+                if this.ui.trash_open {
+                    this.refresh_trash(cx);
+                }
                 cx.notify();
             });
         })
@@ -2516,6 +2538,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ReopenTab, w, cx| this.execute_command(17, w, cx)))
             .on_action(cx.listener(|this, _: &ToggleReading, w, cx| this.execute_command(6, w, cx)))
             .on_action(cx.listener(|this, _: &RenameNote, w, cx| this.execute_command(8, w, cx)))
+            .on_action(
+                cx.listener(|this, _: &UndoFileOperation, w, cx| this.undo_file_operation(w, cx)),
+            )
             .on_action(cx.listener(|this, _: &Bold, w, cx| this.execute_command(24, w, cx)))
             .on_action(cx.listener(|this, _: &Italic, w, cx| this.execute_command(25, w, cx)))
             .on_action(cx.listener(|this, _: &InsertLink, w, cx| this.execute_command(59, w, cx)))

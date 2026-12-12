@@ -257,6 +257,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.change_tree_path(old, new, folder, None, window, cx);
+    }
+
+    pub(super) fn change_tree_path(
+        &mut self,
+        old: PathBuf,
+        new: Option<PathBuf>,
+        folder: bool,
+        undo_revision: Option<inkstone_core::vault::FileRevision>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(vault) = self.vault.clone() else {
             return;
         };
@@ -281,7 +293,11 @@ impl Workspace {
         }) {
             self.notifications
                 .publish("请先保存打开的笔记，再移动或删除文件。".into());
-            self.save_all(window, cx);
+            if undo_revision.is_none() {
+                self.save_all(window, cx);
+            } else {
+                cx.notify();
+            }
             return;
         }
         let guarded_ids: Vec<_> = self
@@ -306,34 +322,56 @@ impl Workspace {
         let Some(write_ticket) = self.file_writes.try_begin_exclusive_operation() else {
             return;
         };
+        let undoing = undo_revision.is_some();
         let task = cx.background_executor().spawn(async move {
-            let edits = if let Some(to) = &to {
+            let (edits, undo) = if let Some(to) = &to {
                 let index = previous_index.refresh_from_disk(&vault)?;
                 let edits = index.relocation_edits(&from, to, folder, Some(&vault.root));
+                let revision = vault.file_revision(&from)?;
+                if undo_revision.is_some_and(|expected| expected != revision) {
+                    return Err(VaultError::Io(std::io::Error::other(
+                        "文件已修改或替换，无法撤回移动。",
+                    )));
+                }
                 if folder {
                     vault.rename_folder(&from, to)?;
-                } else if is_markdown(&from) {
+                } else if is_markdown(&from) && is_markdown(to) {
                     let baseline = vault.read(&from)?.ok_or(VaultError::InvalidPath)?;
                     vault.rename_note(&from, to, &baseline)?;
                 } else {
                     vault.rename_file(&from, to)?;
                 }
-                Ok(edits)
+                (
+                    edits,
+                    file_undo::FileUndo::Move {
+                        original: from.clone(),
+                        current: to.clone(),
+                        folder,
+                        revision,
+                    },
+                )
             } else {
-                if folder {
-                    vault.trash_folder(&from)
+                let stored = if folder {
+                    vault.trash_folder(&from)?
                 } else {
-                    vault.trash_file(&from)
-                }
-                .map(|_| vec![])
-            }?;
+                    vault.trash_file(&from)?
+                };
+                (
+                    vec![],
+                    file_undo::FileUndo::Restore(inkstone_core::vault::TrashEntry {
+                        original: from.clone(),
+                        stored,
+                        directory: folder,
+                    }),
+                )
+            };
             let prepared = super::file_sync::PreparedRelocation::new(
                 previous_index,
                 &from,
                 to.as_deref(),
                 folder,
             );
-            Ok::<_, VaultError>((edits, prepared))
+            Ok::<_, VaultError>((edits, prepared, undo))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -343,7 +381,12 @@ impl Workspace {
                     return;
                 }
                 match result {
-                    Ok((edits, prepared)) => {
+                    Ok((edits, prepared, undo)) => {
+                        if undoing {
+                            this.file_history.complete_undo();
+                        } else {
+                            this.file_history.push(undo);
+                        }
                         if let Some(new) = &new {
                             this.ui.prefs.locations.relocate(&old, new);
                         }
@@ -425,7 +468,9 @@ impl Workspace {
                             .and_then(|id| this.tabs.iter().position(|t| t.id == id))
                             .or_else(|| (!this.tabs.is_empty()).then_some(0));
                         this.remove_missing_views();
-                        this.notifications.publish(if new.is_some() {
+                        this.notifications.publish(if undoing {
+                            format!("已撤回文件操作：{}", old.display())
+                        } else if new.is_some() {
                             "已移动。".into()
                         } else if folder {
                             "文件夹已移入可恢复回收站。".into()

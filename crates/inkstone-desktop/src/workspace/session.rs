@@ -114,6 +114,7 @@ impl Workspace {
             activity_trace: activity_trace::ActivityTrace::from_env(),
             settings_save: Default::default(),
             file_writes: Default::default(),
+            file_history: Default::default(),
             background_tasks: Default::default(),
             ui,
             #[cfg(target_os = "macos")]
@@ -360,6 +361,7 @@ impl Workspace {
                 inkstone_core::startup_trace::mark("ui_apply_started");
                 match result {
                     Ok((vault, files, watcher, receiver, index, folders, prefs, restored)) => {
+                        this.file_history = Default::default();
                         this.standalone = false;
                         let (prefs, preference_warning, cloud_secret) = prefs;
                         this.ui.folders = folders;

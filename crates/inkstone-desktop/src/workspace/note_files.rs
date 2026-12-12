@@ -152,23 +152,38 @@ impl Workspace {
         }
         let previous_index = self.index.clone();
         let task = cx.background_executor().spawn(async move {
-            let (trashed, destination, edits) = if trash {
-                vault
-                    .trash_note(&path, &baseline)
-                    .map(|p| (true, p, LinkEdits::new()))
+            let (undo, edits) = if trash {
+                let stored = vault.trash_note(&path, &baseline)?;
+                (
+                    file_undo::FileUndo::Restore(inkstone_core::vault::TrashEntry {
+                        original: path.clone(),
+                        stored,
+                        directory: false,
+                    }),
+                    LinkEdits::new(),
+                )
             } else {
                 let index = previous_index.refresh_from_disk(&vault)?;
                 let edits = index.relocation_edits(&path, &dest, false, Some(&vault.root));
+                let revision = vault.file_revision(&path)?;
                 vault.rename_note(&path, &dest, &baseline)?;
-                Ok((false, dest, edits))
-            }?;
+                (
+                    file_undo::FileUndo::Move {
+                        original: path.clone(),
+                        current: dest.clone(),
+                        folder: false,
+                        revision,
+                    },
+                    edits,
+                )
+            };
             let prepared = super::file_sync::PreparedRelocation::new(
                 previous_index,
                 &path,
-                (!trashed).then_some(destination.as_path()),
+                (!trash).then_some(dest.as_path()),
                 false,
             );
-            Ok::<_, VaultError>((trashed, destination, edits, prepared))
+            Ok::<_, VaultError>((undo, edits, prepared))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -178,6 +193,9 @@ impl Workspace {
                 if generation != this.generation {
                     return;
                 }
+                if let Ok((undo, ..)) = &result {
+                    this.file_history.push(undo.clone());
+                }
                 let Some(index) = this
                     .tabs
                     .iter()
@@ -186,7 +204,8 @@ impl Workspace {
                     return;
                 };
                 match result {
-                    Ok((true, path, _, prepared)) => {
+                    Ok((file_undo::FileUndo::Restore(entry), _, prepared)) => {
+                        let path = entry.stored;
                         let removed = this.tabs[index].path.clone();
                         this.notifications
                             .publish(format!("已移入可恢复回收区：{}", path.display()));
@@ -208,7 +227,7 @@ impl Workspace {
                         this.apply_relocated_index(&removed, None, false, prepared, cx);
                         this.persist_workspace(cx);
                     }
-                    Ok((false, path, edits, prepared)) => {
+                    Ok((file_undo::FileUndo::Move { current: path, .. }, edits, prepared)) => {
                         let old = this.tabs[index].path.clone();
                         for item in this
                             .ui
@@ -227,6 +246,7 @@ impl Workspace {
                         this.apply_relocated_index(&old, Some(&renamed), false, prepared, cx);
                         this.persist_workspace(cx);
                         this.notifications.publish("已重命名。".into());
+                        this.schedule_auto_sync(true);
                         this.offer_link_updates(edits, window, cx);
                     }
                     Err(error) => {

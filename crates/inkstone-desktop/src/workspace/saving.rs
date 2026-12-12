@@ -110,12 +110,17 @@ impl Workspace {
             cx.spawn_in(window, async move |this, cx| {
                 let super::save_coordinator::SaveOutcome {
                     result,
+                    previous_revision,
+                    saved_revision,
                     cleanup_error: cleanup,
                 } = task.await;
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.file_writes.finish(ticket);
                     if this.generation != generation {
                         return;
+                    }
+                    if let (Some(before), Some(after)) = (previous_revision, saved_revision) {
+                        this.file_history.replaced(&before, &after);
                     }
                     let saved = {
                         let Some(tab) = this

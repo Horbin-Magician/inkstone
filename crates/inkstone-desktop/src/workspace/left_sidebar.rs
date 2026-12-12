@@ -101,6 +101,7 @@ impl Workspace {
 
     fn select_tree_folder(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.ui.tree_active = Some(folder);
+        self.tree.update(cx, |tree, cx| tree.focus(window, cx));
         if self.ui.folder_files.is_some() {
             self.navigation_generation += 1;
             self.pending_navigation = None;
@@ -254,6 +255,24 @@ impl Workspace {
                     })),
             )
             .child(div().flex_1().min_w_0())
+            .when(self.ui.left_mode == 0, |bar| {
+                let label = self.file_history.label();
+                let disabled = label.is_none()
+                    || self.file_writes.operation_active()
+                    || self.ui.tree_name.is_some();
+                bar.child(
+                    tool(
+                        "undo-file-operation",
+                        "undo",
+                        label.unwrap_or_else(|| "撤回上一次文件操作".into()),
+                    )
+                    .occlude()
+                    .disabled(disabled)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.undo_file_operation(window, cx)),
+                    ),
+                )
+            })
             .child(self.sidebar_toggle(false, true, cx));
         self.workspace_header(header, true, false)
     }
@@ -727,6 +746,15 @@ impl Workspace {
                 .child(
                     div()
                         .id("tree-root-drop")
+                        .on_action(cx.listener(
+                            |this, _: &gpui_component::input::Undo, window, cx| {
+                                if this.ui.tree_name.is_some() {
+                                    cx.propagate();
+                                } else {
+                                    this.undo_file_operation(window, cx);
+                                }
+                            },
+                        ))
                         .debug_selector(|| "tree-root-drop".into())
                         .on_click(
                             cx.listener(|this, _, window, cx| this.activate_tree_root(window, cx)),

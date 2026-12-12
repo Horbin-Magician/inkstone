@@ -50,6 +50,7 @@ commands! {
     Rename = 8, "重命名文件", "F2";
     CreateFolder = 9, "创建文件夹", "";
     Trash = 10, "删除当前文件", "";
+    UndoFileOperation = 118, "撤回上一次文件操作", "Ctrl+Alt+Z";
     SaveCopy = 11, "另存为副本", "";
     ToggleLeft = 12, "切换左侧栏", "";
     ToggleRight = 13, "切换右侧栏", "Ctrl+Shift+R";
@@ -319,6 +320,7 @@ impl Workspace {
             Cmd::Rename => self.prompt_name(NameMode::Rename, window, cx),
             Cmd::CreateFolder => self.prompt_name(NameMode::Folder, window, cx),
             Cmd::Trash => self.manage_note(true, window, cx),
+            Cmd::UndoFileOperation => self.undo_file_operation(window, cx),
             Cmd::SaveCopy => self.save_copy(window, cx),
             Cmd::ToggleLeft => {
                 self.ui.prefs.left_open = self.ui.focus_mode || !self.ui.prefs.left_open;

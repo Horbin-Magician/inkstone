@@ -66,16 +66,23 @@ impl Workspace {
         let task = cx.background_executor().spawn(async move {
             let mut written = vec![];
             let mut errors = vec![];
+            let mut revisions = vec![];
             for (path, before, after) in edits {
+                let previous = vault.file_revision(&path);
                 match vault.save(&path, Some(&before), &after) {
-                    Ok(receipt) => written.push((path, before, receipt.text)),
+                    Ok(receipt) => {
+                        if let (Ok(previous), Ok(saved)) = (previous, vault.file_revision(&path)) {
+                            revisions.push((previous, saved));
+                        }
+                        written.push((path, before, receipt.text));
+                    }
                     Err(error) => errors.push(format!("{}：{error}", path.display())),
                 }
             }
-            (written, errors)
+            (written, errors, revisions)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (written, errors) = task.await;
+            let (written, errors, revisions) = task.await;
             let _ = this.update_in(cx, |this, w, cx| {
                 this.file_writes.finish(write_ticket);
                 if this.generation != generation {
@@ -83,6 +90,9 @@ impl Workspace {
                 }
                 this.notifications
                     .publish(format!("已更新 {} 篇笔记的内部链接。", written.len()));
+                for (before, after) in revisions {
+                    this.file_history.replaced(&before, &after);
+                }
                 let mut changed = vec![];
                 for (path, before, after) in &written {
                     let Some(id) = this.tabs.iter().find(|t| t.path == *path).map(|t| t.id) else {

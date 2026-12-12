@@ -1,5 +1,5 @@
 //! Background save transaction. No UI entities or view state belong here.
-use inkstone_core::vault::{SaveReceipt, Vault, VaultError, drafts::DraftSession};
+use inkstone_core::vault::{FileRevision, SaveReceipt, Vault, VaultError, drafts::DraftSession};
 use std::{
     path::PathBuf,
     sync::{
@@ -23,6 +23,8 @@ pub(super) struct SaveJob {
 
 pub(super) struct SaveOutcome {
     pub result: Result<SaveReceipt, VaultError>,
+    pub previous_revision: Option<FileRevision>,
+    pub saved_revision: Option<FileRevision>,
     /// Cleanup failure does not undo a successful authoritative save.
     pub cleanup_error: Option<VaultError>,
 }
@@ -52,6 +54,10 @@ impl SaveJob {
         let _span =
             inkstone_core::performance::span(inkstone_core::performance::Stage::SaveTransaction);
         let mut draft = self.draft.as_ref().map(|io| io.session.lock().unwrap());
+        let previous_revision = self
+            .baseline
+            .as_ref()
+            .and_then(|_| self.vault.file_revision(&self.path).ok());
         let result = if self.baseline.is_none() {
             self.vault.create(&self.path, &self.text)
         } else {
@@ -63,8 +69,14 @@ impl SaveJob {
         } else {
             None
         };
+        let saved_revision = result
+            .as_ref()
+            .ok()
+            .and_then(|_| self.vault.file_revision(&self.path).ok());
         SaveOutcome {
             result,
+            previous_revision,
+            saved_revision,
             cleanup_error,
         }
     }
