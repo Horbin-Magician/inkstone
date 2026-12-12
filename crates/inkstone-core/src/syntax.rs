@@ -327,7 +327,8 @@ impl Snapshot {
     /// Reuse the tree for a plain, single-line paragraph edit. Markdown syntax,
     /// escaped text, comments and reference-like input always use the parser.
     /// This keeps synchronous live styles exact without reparsing long prose.
-    pub fn update_plain_paragraph(&self, source: &str) -> Option<Self> {
+    #[cfg(test)]
+    fn update_plain_paragraph(&self, source: &str) -> Option<Self> {
         if !self.comments.is_empty() || !self.inline_footnotes.is_empty() {
             return None;
         }

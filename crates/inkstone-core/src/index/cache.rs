@@ -37,9 +37,6 @@ impl Index {
         directory.join(format!("{key:x}.json"))
     }
 
-    pub fn build_cached(vault: &Vault, path: &Path) -> Result<Self, VaultError> {
-        Ok(Self::load_cached(vault, path)?.0)
-    }
     /// Load the index and visible folders from one directory walk.
     pub fn load_cached(vault: &Vault, path: &Path) -> Result<(Self, Vec<PathBuf>), VaultError> {
         let _span = crate::performance::span(crate::performance::Stage::IndexLoad);
@@ -161,7 +158,7 @@ mod tests {
             std::fs::write(self.vault.root.join(path), text).unwrap();
         }
         fn cached(&self) -> Index {
-            Index::build_cached(&self.vault, &self.cache).unwrap()
+            Index::load_cached(&self.vault, &self.cache).unwrap().0
         }
         fn assert_fresh(&self) {
             let cached = self.cached();

@@ -161,7 +161,7 @@ fn main() {
     measure("cache_save", || index.save_cache(&vault, &cache).unwrap());
     println!("cache_bytes={}", fs::metadata(&cache).unwrap().len());
     measure("cache_load", || {
-        Index::build_cached(&vault, &cache).unwrap()
+        Index::load_cached(&vault, &cache).unwrap().0
     });
     let large = format!(
         "# 长单段\n\n{}",

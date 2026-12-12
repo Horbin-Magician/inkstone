@@ -453,11 +453,12 @@ impl Query {
             })
             .collect()
     }
-    /// Only terms from Boolean branches satisfied by the whole document may produce hits.
-    pub fn matching_lines(&self, path: &Path, text: &str, limit: usize) -> Vec<LineMatch> {
+    #[cfg(test)]
+    fn matching_lines(&self, path: &Path, text: &str, limit: usize) -> Vec<LineMatch> {
         self.matching_lines_after(path, text, &mut LineCursor::default(), limit)
     }
 
+    /// Only terms from Boolean branches satisfied by the whole document may produce hits.
     pub(crate) fn matching_lines_after(
         &self,
         path: &Path,

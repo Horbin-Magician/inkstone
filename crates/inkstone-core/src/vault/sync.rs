@@ -584,11 +584,12 @@ pub fn is_cancelled(error: &anyhow::Error) -> bool {
 }
 
 pub fn synchronize(vault: &Vault, remote: &impl Remote, identity: &str) -> Result<Report> {
-    synchronize_with_progress(vault, remote, identity, |_| {})
+    synchronize_cancellable(vault, remote, identity, &Cancellation::default(), |_| {})
 }
 
 /// `notify` runs on worker threads; callbacks are serialized within each phase.
-pub fn synchronize_with_progress(
+#[cfg(test)]
+fn synchronize_with_progress(
     vault: &Vault,
     remote: &impl Remote,
     identity: &str,
