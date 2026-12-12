@@ -2,6 +2,7 @@
 use markdown_parser::mdast::Node;
 use std::ops::Range;
 
+#[derive(Clone)]
 pub(crate) struct Link {
     pub source: Range<usize>,
     pub target: Range<usize>,

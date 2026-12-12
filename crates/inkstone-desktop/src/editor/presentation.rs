@@ -62,8 +62,18 @@ impl EditorPane {
                         .unwrap_or_else(|| inkstone_core::syntax::Snapshot::new(&text)),
                 );
                 self.retain_live_objects(&snapshot);
-                self.spans = markdown::spans_snapshot(&snapshot);
-                self.parsed = Rc::new(index::parse_snapshot(&snapshot));
+                self.spans = {
+                    let _span = inkstone_core::performance::span(
+                        inkstone_core::performance::Stage::EditorSpans,
+                    );
+                    markdown::spans_snapshot(&snapshot)
+                };
+                self.parsed = {
+                    let _span = inkstone_core::performance::span(
+                        inkstone_core::performance::Stage::EditorMetadata,
+                    );
+                    Rc::new(index::parse_snapshot(&snapshot))
+                };
                 self.syntax_snapshot = Some(snapshot);
                 self.typography_ready = true;
                 *self.link_cache.borrow_mut() = (text.clone(), self.parsed.clone());

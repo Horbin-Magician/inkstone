@@ -217,12 +217,16 @@ pub fn parse_snapshot(snapshot: &crate::syntax::Snapshot) -> ParsedNote {
                 .iter()
                 .map(|embed| (embed.target.clone(), embed.range.start)),
         );
-        result.links = crate::wiki_links::scan(source, root)
-            .into_iter()
+        result.links = snapshot
+            .wiki_links()
+            .iter()
             .map(|link| WikiLink {
-                range: link.source,
-                target: source[link.target].replace('\u{1}', "").trim().into(),
-                label: source[link.label].replace('\u{1}', ""),
+                range: link.source.clone(),
+                target: source[link.target.clone()]
+                    .replace('\u{1}', "")
+                    .trim()
+                    .into(),
+                label: source[link.label.clone()].replace('\u{1}', ""),
             })
             .collect();
         fn folds(node: &Node, out: &mut Vec<(Range<usize>, FoldKind)>) {
@@ -326,7 +330,9 @@ pub fn parse_snapshot(snapshot: &crate::syntax::Snapshot) -> ParsedNote {
                 }
             }
         }
-        collect_blocks(root, source, None, &mut result.blocks);
+        if source.contains('^') {
+            collect_blocks(root, source, None, &mut result.blocks);
+        }
         fn definitions(node: &Node, out: &mut BTreeMap<String, String>) {
             if let Node::Definition(d) = node {
                 out.entry(d.identifier.to_lowercase())
@@ -355,9 +361,13 @@ pub fn parse_snapshot(snapshot: &crate::syntax::Snapshot) -> ParsedNote {
                 }
             }
         }
-        let mut defs = BTreeMap::new();
-        definitions(root, &mut defs);
-        references(root, &defs, &mut result.standard_links);
+        if source.contains("]:") {
+            let mut defs = BTreeMap::new();
+            definitions(root, &mut defs);
+            if !defs.is_empty() {
+                references(root, &defs, &mut result.standard_links);
+            }
+        }
     }
     result
 }

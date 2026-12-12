@@ -19,6 +19,8 @@ static RECORDER: OnceLock<Option<Recorder>> = OnceLock::new();
 pub enum Stage {
     SyntaxFull,
     SyntaxIncremental,
+    EditorSpans,
+    EditorMetadata,
     ReadingProjection,
     PreviewFragments,
     PresentationUpdate,

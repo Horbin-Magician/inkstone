@@ -202,6 +202,7 @@ pub struct Snapshot {
     pub comments: Vec<crate::comments::Comment>,
     pub ast: Option<Arc<Node>>,
     pub inline_footnotes: Vec<InlineFootnote>,
+    wiki_links: std::sync::OnceLock<Vec<crate::wiki_links::Link>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -314,6 +315,15 @@ fn inline_footnotes(source: &str, ast: Option<&Node>) -> Vec<InlineFootnote> {
 }
 
 impl Snapshot {
+    /// Source styling and metadata use the same prose boundaries for a revision.
+    pub(crate) fn wiki_links(&self) -> &[crate::wiki_links::Link] {
+        self.wiki_links.get_or_init(|| {
+            self.ast.as_deref().map_or_else(Vec::new, |root| {
+                crate::wiki_links::scan(&self.structural, root)
+            })
+        })
+    }
+
     /// Reuse the tree for a plain, single-line paragraph edit. Markdown syntax,
     /// escaped text, comments and reference-like input always use the parser.
     /// This keeps synchronous live styles exact without reparsing long prose.
@@ -367,7 +377,11 @@ impl Snapshot {
         // autolinks are the sole punctuation-based construct left in this set.
         if value.is_empty()
             || value.ends_with([' ', '\t'])
-            || value.to_ascii_lowercase().contains("www.")
+            || (value.contains(['w', 'W'])
+                && value
+                    .as_bytes()
+                    .windows(4)
+                    .any(|w| w.eq_ignore_ascii_case(b"www.")))
             || !value.chars().all(|c| {
                 c.is_alphanumeric()
                     || matches!(
@@ -449,6 +463,7 @@ impl Snapshot {
             ast: Some(Arc::new(ast)),
             comments: vec![],
             inline_footnotes: vec![],
+            wiki_links: Default::default(),
         })
     }
 
@@ -459,11 +474,16 @@ impl Snapshot {
         let ast = parse_raw(&structural).map(Arc::new);
         let inline_footnotes = inline_footnotes(&structural, ast.as_deref());
         Self {
-            source: source.into(),
+            source: if comments.is_empty() {
+                structural.clone()
+            } else {
+                source.into()
+            },
             structural,
             comments,
             ast,
             inline_footnotes,
+            wiki_links: Default::default(),
         }
     }
 }

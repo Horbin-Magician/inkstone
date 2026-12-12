@@ -79,6 +79,7 @@ impl Snapshot {
             ast: Some(Arc::new(ast)),
             comments: vec![],
             inline_footnotes: vec![],
+            wiki_links: Default::default(),
         })
     }
 }

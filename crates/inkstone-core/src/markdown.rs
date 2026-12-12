@@ -312,20 +312,16 @@ pub fn spans_snapshot(snapshot: &crate::syntax::Snapshot) -> Vec<Span> {
         .collect();
     if let Some(node) = snapshot.ast.as_deref() {
         walk(node, text, &mut result, 0, 0);
-        result.extend(
-            crate::wiki_links::scan(text, node)
-                .into_iter()
-                .map(|link| Span {
-                    kind: Kind::WikiLink,
-                    markers: vec![
-                        link.source.start..link.label.start,
-                        link.label.end..link.source.end,
-                    ],
-                    source: link.source,
-                    content: link.label,
-                    list_depth: 0,
-                }),
-        );
+        result.extend(snapshot.wiki_links().iter().map(|link| Span {
+            kind: Kind::WikiLink,
+            markers: vec![
+                link.source.start..link.label.start,
+                link.label.end..link.source.end,
+            ],
+            source: link.source.clone(),
+            content: link.label.clone(),
+            list_depth: 0,
+        }));
         if !text.contains("==") {
             return result;
         }
@@ -404,6 +400,32 @@ pub fn spans_snapshot(snapshot: &crate::syntax::Snapshot) -> Vec<Span> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cached_links_are_shared_only_within_a_revision() {
+        use crate::syntax::Snapshot;
+        let first = Snapshot::new("正文 [[one|甲]]");
+        assert!(std::sync::Arc::ptr_eq(&first.source, &first.structural));
+        for (snapshot, target, label) in [
+            (&first, "one", "甲"),
+            (&first.update_block("正文 [[two|乙]]").unwrap(), "two", "乙"),
+            (
+                &Snapshot::new("%% [[ignore]] %% [[three|丙]]"),
+                "three",
+                "丙",
+            ),
+        ] {
+            let spans = spans_snapshot(snapshot);
+            let span = spans
+                .iter()
+                .find(|span| span.kind == Kind::WikiLink)
+                .unwrap();
+            assert_eq!(&snapshot.source[span.content.clone()], label);
+            let note = crate::index::parse_snapshot(snapshot);
+            assert_eq!(note.links.len(), 1);
+            assert_eq!(note.links[0].target, target);
+        }
+    }
+
     #[test]
     fn chinese_ranges_are_source_bytes_and_source_is_unchanged() {
         let s = "# 中文\r\n**粗体😀** 和 `代码` [[笔记]]\n";
