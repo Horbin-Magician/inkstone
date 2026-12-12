@@ -175,11 +175,6 @@ impl Remote for WebDav {
         validate_manifest(&manifest)?;
         Ok((manifest, Some(etag)))
     }
-    fn download(&self, digest: &str) -> Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        self.download_to(digest, &mut bytes)?;
-        Ok(bytes)
-    }
     fn download_to(&self, digest: &str, output: &mut dyn Write) -> Result<u64> {
         ensure!(valid_hash(digest), "无效的对象校验值");
         Self::body_to(
@@ -189,13 +184,6 @@ impl Remote for WebDav {
             MAX_FILE_BYTES,
             output,
         )
-    }
-    fn upload(&self, digest: &str, bytes: &[u8]) -> Result<()> {
-        ensure!(
-            valid_hash(digest) && hash(bytes) == digest,
-            "上传内容校验失败"
-        );
-        self.put_object(digest, Body::from(bytes.to_vec()))
     }
     fn upload_file(&self, digest: &str, mut file: fs::File) -> Result<()> {
         ensure!(valid_hash(digest), "无效的对象校验值");
@@ -338,28 +326,20 @@ mod stream_tests {
     #[test]
     fn object_upload_requires_confirmed_completion() -> Result<()> {
         for code in [200, 201, 204, 202, 206, 207] {
-            for from_file in [false, true] {
-                let (remote, task) = test_support::server(vec![test_support::reply(code)]);
-                let bytes = b"uploaded content";
-                let digest = hash(bytes);
-                let result = if from_file {
-                    let mut file = tempfile::tempfile()?;
-                    file.write_all(bytes)?;
-                    remote.upload_file(&digest, file)
-                } else {
-                    remote.upload(&digest, bytes)
-                };
-                assert_eq!(
-                    result.is_ok(),
-                    matches!(code, 200 | 201 | 204),
-                    "status {code}, from_file {from_file}: {result:?}"
-                );
-                let requests = task.join().unwrap();
-                assert_eq!(requests.len(), 1);
-                assert!(requests[0].starts_with(&format!("PUT /dav/inkstone/objects/{digest} ")));
-                assert!(requests[0].ends_with("uploaded content"));
-                assert!(requests[0].contains("if-none-match: *"));
-            }
+            let (remote, task) = test_support::server(vec![test_support::reply(code)]);
+            let bytes = b"uploaded content";
+            let digest = hash(bytes);
+            let result = remote.upload(&digest, bytes);
+            assert_eq!(
+                result.is_ok(),
+                matches!(code, 200 | 201 | 204),
+                "status {code},  {result:?}"
+            );
+            let requests = task.join().unwrap();
+            assert_eq!(requests.len(), 1);
+            assert!(requests[0].starts_with(&format!("PUT /dav/inkstone/objects/{digest} ")));
+            assert!(requests[0].ends_with("uploaded content"));
+            assert!(requests[0].contains("if-none-match: *"));
         }
         Ok(())
     }

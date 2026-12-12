@@ -11,10 +11,10 @@ impl Remote for NoRemote {
     fn manifest(&self) -> Result<(Manifest, Option<String>)> {
         unreachable!("scan benchmark reached remote")
     }
-    fn download(&self, _: &str) -> Result<Vec<u8>> {
+    fn download_to(&self, _: &str, _: &mut dyn std::io::Write) -> Result<u64> {
         unreachable!("scan benchmark downloaded")
     }
-    fn upload(&self, _: &str, _: &[u8]) -> Result<()> {
+    fn upload_file(&self, _: &str, _: std::fs::File) -> Result<()> {
         unreachable!("scan benchmark uploaded")
     }
     fn publish(&self, _: &Manifest, _: Option<&str>) -> Result<()> {

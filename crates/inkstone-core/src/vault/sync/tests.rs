@@ -18,19 +18,20 @@ impl Remote for Memory {
                 .then(|| self.revision.load(Ordering::Relaxed).to_string()),
         ))
     }
-    fn download(&self, h: &str) -> Result<Vec<u8>> {
+    fn download_to(&self, h: &str, output: &mut dyn Write) -> Result<u64> {
         self.downloads.fetch_add(1, Ordering::Relaxed);
-        self.objects
-            .lock()
-            .unwrap()
-            .get(h)
-            .cloned()
-            .context("missing object")
+        let objects = self.objects.lock().unwrap();
+        let bytes = objects.get(h).context("missing object")?;
+        output.write_all(bytes)?;
+        Ok(bytes.len() as u64)
     }
-    fn upload(&self, h: &str, b: &[u8]) -> Result<()> {
+    fn upload_file(&self, h: &str, mut file: fs::File) -> Result<()> {
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        ensure!(hash(&bytes) == h, "snapshot changed with live file");
         ensure!(!self.fail_upload.load(Ordering::Relaxed), "upload failed");
         self.uploads.fetch_add(1, Ordering::Relaxed);
-        self.objects.lock().unwrap().insert(h.into(), b.into());
+        self.objects.lock().unwrap().insert(h.into(), bytes);
         Ok(())
     }
     fn publish(&self, m: &Manifest, revision: Option<&str>) -> Result<()> {
@@ -586,10 +587,10 @@ fn unsupported_remote_version_preserves_local_edits_and_baseline() -> Result<()>
                 Some("future-revision".into()),
             ))
         }
-        fn download(&self, _: &str) -> Result<Vec<u8>> {
+        fn download_to(&self, _: &str, _: &mut dyn std::io::Write) -> Result<u64> {
             panic!("unsupported protocol must not download")
         }
-        fn upload(&self, _: &str, _: &[u8]) -> Result<()> {
+        fn upload_file(&self, _: &str, _: std::fs::File) -> Result<()> {
             panic!("unsupported protocol must not upload")
         }
         fn publish(&self, _: &Manifest, _: Option<&str>) -> Result<()> {
@@ -810,9 +811,6 @@ fn streamed_first_sync_exceeds_former_batch_limit() -> Result<()> {
         fn manifest(&self) -> Result<(Manifest, Option<String>)> {
             Ok((self.manifest.clone(), Some("1".into())))
         }
-        fn download(&self, _: &str) -> Result<Vec<u8>> {
-            panic!("large sync must use the streaming interface")
-        }
         fn download_to(&self, digest: &str, output: &mut dyn Write) -> Result<u64> {
             let chunk = [self.objects[digest]; 64 * 1024];
             for _ in 0..CHUNKS {
@@ -820,7 +818,7 @@ fn streamed_first_sync_exceeds_former_batch_limit() -> Result<()> {
             }
             Ok((CHUNKS * chunk.len()) as u64)
         }
-        fn upload(&self, _: &str, _: &[u8]) -> Result<()> {
+        fn upload_file(&self, _: &str, _: std::fs::File) -> Result<()> {
             panic!("unexpected upload")
         }
         fn publish(&self, _: &Manifest, _: Option<&str>) -> Result<()> {
@@ -865,16 +863,13 @@ fn cancelled_stream_removes_partial_and_preserves_verified_objects() -> Result<(
         fn manifest(&self) -> Result<(Manifest, Option<String>)> {
             unreachable!()
         }
-        fn download(&self, _: &str) -> Result<Vec<u8>> {
-            unreachable!()
-        }
         fn download_to(&self, _: &str, output: &mut dyn Write) -> Result<u64> {
             output.write_all(b"partial")?;
             assert!(self.0.request());
             output.write_all(b"remaining")?;
             unreachable!()
         }
-        fn upload(&self, _: &str, _: &[u8]) -> Result<()> {
+        fn upload_file(&self, _: &str, _: std::fs::File) -> Result<()> {
             unreachable!()
         }
         fn publish(&self, _: &Manifest, _: Option<&str>) -> Result<()> {
@@ -1020,9 +1015,6 @@ fn killed_download_process_reuses_only_complete_verified_objects() -> Result<()>
                 Some("1".into()),
             ))
         }
-        fn download(&self, _: &str) -> Result<Vec<u8>> {
-            unreachable!()
-        }
         fn download_to(&self, digest: &str, output: &mut dyn Write) -> Result<u64> {
             self.downloads.fetch_add(1, Ordering::Relaxed);
             if digest == hash(COMPLETE) {
@@ -1044,7 +1036,7 @@ fn killed_download_process_reuses_only_complete_verified_objects() -> Result<()>
             output.write_all(INCOMPLETE)?;
             Ok(INCOMPLETE.len() as u64)
         }
-        fn upload(&self, _: &str, _: &[u8]) -> Result<()> {
+        fn upload_file(&self, _: &str, _: std::fs::File) -> Result<()> {
             unreachable!()
         }
         fn publish(&self, _: &Manifest, _: Option<&str>) -> Result<()> {
@@ -1245,18 +1237,12 @@ fn upload_snapshot_isolated_from_live_edits_and_removed_after_failure() -> Resul
         fn manifest(&self) -> Result<(Manifest, Option<String>)> {
             self.memory.manifest()
         }
-        fn download(&self, digest: &str) -> Result<Vec<u8>> {
-            self.memory.download(digest)
+        fn download_to(&self, digest: &str, output: &mut dyn Write) -> Result<u64> {
+            self.memory.download_to(digest, output)
         }
-        fn upload(&self, _: &str, _: &[u8]) -> Result<()> {
-            panic!("sync must upload file snapshots")
-        }
-        fn upload_file(&self, digest: &str, mut file: fs::File) -> Result<()> {
+        fn upload_file(&self, digest: &str, file: fs::File) -> Result<()> {
             fs::write(&self.source, b"edited during transfer")?;
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes)?;
-            ensure!(hash(&bytes) == digest, "snapshot changed with live file");
-            self.memory.upload(digest, &bytes)
+            self.memory.upload_file(digest, file)
         }
         fn publish(&self, m: &Manifest, revision: Option<&str>) -> Result<()> {
             self.memory.publish(m, revision)
@@ -1322,11 +1308,8 @@ fn streamed_upload_uses_file_snapshots_for_large_library() -> Result<()> {
         fn manifest(&self) -> Result<(Manifest, Option<String>)> {
             Ok((Manifest::default(), None))
         }
-        fn download(&self, _: &str) -> Result<Vec<u8>> {
+        fn download_to(&self, _: &str, _: &mut dyn std::io::Write) -> Result<u64> {
             unreachable!()
-        }
-        fn upload(&self, _: &str, _: &[u8]) -> Result<()> {
-            panic!("must use file snapshot")
         }
         fn upload_file(&self, digest: &str, mut file: fs::File) -> Result<()> {
             let mut buffer = [0u8; 64 * 1024];

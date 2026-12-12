@@ -96,3 +96,17 @@ pub(super) fn manifest_reply(manifest: &Manifest, etag: &str) -> (u16, String, S
         serde_json::to_string(manifest).unwrap(),
     )
 }
+
+impl WebDav {
+    pub(in crate::vault::sync) fn upload(&self, digest: &str, bytes: &[u8]) -> Result<()> {
+        let mut file = tempfile::tempfile()?;
+        file.write_all(bytes)?;
+        self.upload_file(digest, file)
+    }
+
+    pub(in crate::vault::sync) fn download(&self, digest: &str) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        self.download_to(digest, &mut bytes)?;
+        Ok(bytes)
+    }
+}

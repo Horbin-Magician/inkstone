@@ -377,11 +377,8 @@ impl Remote for PausedWriter {
     fn manifest(&self) -> Result<(Manifest, Option<String>)> {
         self.remote.manifest()
     }
-    fn download(&self, digest: &str) -> Result<Vec<u8>> {
-        self.remote.download(digest)
-    }
-    fn upload(&self, digest: &str, bytes: &[u8]) -> Result<()> {
-        self.remote.upload(digest, bytes)
+    fn download_to(&self, digest: &str, output: &mut dyn Write) -> Result<u64> {
+        self.remote.download_to(digest, output)
     }
     fn upload_file(&self, digest: &str, file: fs::File) -> Result<()> {
         self.remote.upload_file(digest, file)?;
@@ -558,11 +555,11 @@ impl Remote for PausedReader {
             .recv_timeout(Duration::from_secs(10))?;
         Ok(snapshot)
     }
-    fn download(&self, digest: &str) -> Result<Vec<u8>> {
-        self.remote.download(digest)
+    fn download_to(&self, digest: &str, output: &mut dyn Write) -> Result<u64> {
+        self.remote.download_to(digest, output)
     }
-    fn upload(&self, digest: &str, bytes: &[u8]) -> Result<()> {
-        self.remote.upload(digest, bytes)
+    fn upload_file(&self, digest: &str, file: fs::File) -> Result<()> {
+        self.remote.upload_file(digest, file)
     }
     fn publish(&self, manifest: &Manifest, revision: Option<&str>) -> Result<()> {
         self.remote.publish(manifest, revision)

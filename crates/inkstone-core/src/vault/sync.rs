@@ -77,25 +77,10 @@ impl Default for Manifest {
 /// None means create only if absent. A stale revision must fail, never overwrite.
 pub trait Remote: Sync {
     fn manifest(&self) -> Result<(Manifest, Option<String>)>;
-    fn download(&self, hash: &str) -> Result<Vec<u8>>;
-    /// Receive an object into a caller-owned staging sink. Production transports
-    /// should override this compatibility fallback to avoid buffering the object.
-    fn download_to(&self, hash: &str, output: &mut dyn Write) -> Result<u64> {
-        let bytes = self.download(hash)?;
-        ensure!(bytes.len() as u64 <= MAX_FILE_BYTES, "云端文件超过大小限制");
-        output.write_all(&bytes)?;
-        Ok(bytes.len() as u64)
-    }
-    fn upload(&self, hash: &str, bytes: &[u8]) -> Result<()>;
-    /// Upload a private, immutable snapshot owned by the caller. Transports
-    /// should override this compatibility fallback to stream the file.
-    fn upload_file(&self, hash: &str, mut file: fs::File) -> Result<()> {
-        std::io::Seek::rewind(&mut file)?;
-        let mut bytes = Vec::new();
-        file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() as u64 <= MAX_FILE_BYTES, "上传文件超过大小限制");
-        self.upload(hash, &bytes)
-    }
+    /// Stream an object into the caller's staging sink.
+    fn download_to(&self, hash: &str, output: &mut dyn Write) -> Result<u64>;
+    /// Upload the caller's private, immutable snapshot.
+    fn upload_file(&self, hash: &str, file: fs::File) -> Result<()>;
     fn publish(&self, manifest: &Manifest, revision: Option<&str>) -> Result<()>;
 }
 
