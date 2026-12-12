@@ -167,10 +167,16 @@ pub fn attachment_link(
             .count()
             == 1;
     let (target, markdown) = attachment_destination(from, to, format, markdown, unique);
-    let prefix = if embed { "!" } else { "" };
     if !markdown {
+        let prefix = if embed { "!" } else { "" };
         return format!("{prefix}[[{target}]]");
     }
+    markdown_link(&name, &target, None, embed)
+}
+
+/// Escape raw labels, paths and optional anchors separately so only the
+/// separator between the path and its anchor remains a literal hash.
+pub fn markdown_link(name: &str, target: &str, fragment: Option<&str>, embed: bool) -> String {
     const ESCAPE: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
         .add(b' ')
         .add(b'#')
@@ -189,10 +195,15 @@ pub fn attachment_link(
         .replace(']', "\\]")
         .replace('<', "\\<")
         .replace('>', "\\>");
-    format!(
-        "{prefix}[{label}]({})",
-        percent_encoding::utf8_percent_encode(&target, ESCAPE)
-    )
+    let prefix = if embed { "!" } else { "" };
+    let path = percent_encoding::utf8_percent_encode(target, ESCAPE);
+    let mut link = format!("{prefix}[{label}]({path}");
+    if let Some(fragment) = fragment {
+        link.push('#');
+        link.extend(percent_encoding::utf8_percent_encode(fragment, ESCAPE));
+    }
+    link.push(')');
+    link
 }
 
 /// Whether a literal target path needs Markdown encoding instead of Wiki syntax.

@@ -191,18 +191,7 @@ impl Index {
                 if destination == target && source == *from {
                     continue;
                 }
-                let parent = source.parent().unwrap_or(Path::new(""));
-                let a: Vec<_> = parent.components().collect();
-                let b: Vec<_> = destination.components().collect();
-                let common = a.iter().zip(&b).take_while(|(a, b)| a == b).count();
-                let mut relative = PathBuf::new();
-                for _ in common..a.len() {
-                    relative.push("..");
-                }
-                for part in &b[common..] {
-                    relative.push(part.as_os_str());
-                }
-                let path = relative
+                let path = crate::locations::relative_path(&source, &destination)
                     .to_string_lossy()
                     .replace(std::path::MAIN_SEPARATOR, "/");
                 let encoded =

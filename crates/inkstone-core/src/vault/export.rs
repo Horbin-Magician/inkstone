@@ -40,20 +40,14 @@ fn encoded(value: &str) -> String {
         .join("/")
 }
 fn relative_url(from: &Path, to: &Path) -> String {
-    let a: Vec<_> = from
-        .parent()
-        .unwrap_or(Path::new(""))
+    crate::locations::relative_path(from, to)
         .components()
-        .collect();
-    let b: Vec<_> = to.components().collect();
-    let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let mut pieces = vec!["..".to_string(); a.len() - common];
-    pieces.extend(
-        b[common..]
-            .iter()
-            .map(|c| encoded(&c.as_os_str().to_string_lossy())),
-    );
-    pieces.join("/")
+        .map(|component| match component {
+            std::path::Component::ParentDir => "..".to_owned(),
+            _ => encoded(&component.as_os_str().to_string_lossy()),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 fn note_path(path: &Path, format: Format) -> PathBuf {
     Path::new("notes")

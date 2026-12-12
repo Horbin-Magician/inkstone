@@ -360,45 +360,19 @@ impl CompletionProvider for WikiCompletions {
                                 text.offset_to_position(end),
                             ),
                             new_text: if path.markdown {
-                                let name = path
-                                    .alias
-                                    .as_deref()
-                                    .unwrap_or_else(|| {
-                                        if path.fragment.is_some() {
-                                            &path.label
-                                        } else {
-                                            path.label.rsplit('/').next().unwrap_or(&path.label)
-                                        }
-                                    })
-                                    .replace(['\r', '\n'], " ")
-                                    .replace('\\', "\\\\")
-                                    .replace('[', "\\[")
-                                    .replace(']', "\\]")
-                                    .replace('<', "\\<")
-                                    .replace('>', "\\>");
-                                const ESCAPE: &percent_encoding::AsciiSet =
-                                    &percent_encoding::CONTROLS
-                                        .add(b' ')
-                                        .add(b'#')
-                                        .add(b'%')
-                                        .add(b'(')
-                                        .add(b')')
-                                        .add(b'[')
-                                        .add(b']')
-                                        .add(b'\\')
-                                        .add(b'<')
-                                        .add(b'>');
-                                let mut destination =
-                                    percent_encoding::utf8_percent_encode(&path.target, ESCAPE)
-                                        .to_string();
-                                if let Some(fragment) = &path.fragment {
-                                    destination.push('#');
-                                    destination.push_str(
-                                        &percent_encoding::utf8_percent_encode(fragment, ESCAPE)
-                                            .to_string(),
-                                    );
-                                }
-                                format!("[{name}]({destination})")
+                                let name = path.alias.as_deref().unwrap_or_else(|| {
+                                    if path.fragment.is_some() {
+                                        &path.label
+                                    } else {
+                                        path.label.rsplit('/').next().unwrap_or(&path.label)
+                                    }
+                                });
+                                inkstone_core::locations::markdown_link(
+                                    name,
+                                    &path.target,
+                                    path.fragment.as_deref(),
+                                    false,
+                                )
                             } else {
                                 let target = if let Some(fragment) = &path.fragment {
                                     format!("{}#{fragment}", path.target)
