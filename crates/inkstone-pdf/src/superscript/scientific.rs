@@ -163,6 +163,21 @@ fn repair_attached(body: &str, lines: &[ScriptLine]) -> String {
         .into_owned()
 }
 
+fn skip_sup_tags<'a>(mut rest: &'a str, sup: &mut bool) -> &'a str {
+    loop {
+        rest = rest.trim_start_matches([' ', '\t']);
+        if let Some(tail) = rest.strip_prefix("<sup>") {
+            *sup = true;
+            rest = tail;
+        } else if let Some(tail) = rest.strip_prefix("</sup>") {
+            *sup = false;
+            rest = tail;
+        } else {
+            return rest;
+        }
+    }
+}
+
 // Match an entire native line. Baseline digits must stay in sequence; every
 // remaining digit/sign, including an orphan, must be accounted for by a script.
 fn recover_line(line: &ScriptLine, following: &str, orphan: &str) -> Option<(usize, String)> {
@@ -188,17 +203,7 @@ fn recover_line(line: &ScriptLine, following: &str, orphan: &str) -> Option<(usi
             continue;
         }
         loop {
-            rest = rest.trim_start_matches([' ', '\t']);
-            if let Some(s) = rest.strip_prefix("<sup>") {
-                sup = true;
-                rest = s;
-                continue;
-            }
-            if let Some(s) = rest.strip_prefix("</sup>") {
-                sup = false;
-                rest = s;
-                continue;
-            }
+            rest = skip_sup_tags(rest, &mut sup);
             if let Some(s) = rest.strip_prefix('$') {
                 math = !math;
                 rest = s;
@@ -220,17 +225,7 @@ fn recover_line(line: &ScriptLine, following: &str, orphan: &str) -> Option<(usi
         }
     }
     while found.len() < expected.len() {
-        rest = rest.trim_start_matches([' ', '\t']);
-        if let Some(s) = rest.strip_prefix("<sup>") {
-            sup = true;
-            rest = s;
-            continue;
-        }
-        if let Some(s) = rest.strip_prefix("</sup>") {
-            sup = false;
-            rest = s;
-            continue;
-        }
+        rest = skip_sup_tags(rest, &mut sup);
         let glyph = rest.chars().next()?;
         if !DIGITS.contains(normal(glyph)) {
             return None;
