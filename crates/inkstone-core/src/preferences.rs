@@ -129,6 +129,8 @@ pub struct Preferences {
     pub always_update_links: bool,
     pub link_format: crate::locations::LinkFormat,
     pub use_markdown_links: bool,
+    /// Resolved from the theme and window appearance at runtime.
+    #[serde(skip)]
     pub light: bool,
     pub theme: ThemeMode,
     pub font_size: f32,
@@ -278,11 +280,8 @@ impl Preferences {
         Self::load_with_warning(path).0
     }
     pub fn load_with_warning(path: &Path) -> (Self, Option<String>) {
-        let read_valid = |path: &Path| -> Option<(Self, bool)> {
-            let json: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-            let legacy_theme = json.get("theme").is_none() && json.get("light").is_some();
-            Some((serde_json::from_value(json).ok()?, legacy_theme))
+        let read_valid = |path: &Path| -> Option<Self> {
+            serde_json::from_slice(&std::fs::read(path).ok()?).ok()
         };
         let main = read_valid(path);
         let backup = if main.is_none() {
@@ -297,29 +296,11 @@ impl Preferences {
         } else {
             None
         };
-        let (mut value, legacy_theme) = main.or(backup).unwrap_or_default();
-        if value.folder_columns.iter().any(|key| key == "\0rating") {
-            value
-                .folder_columns
-                .retain(|key| key != crate::properties::RATING);
-            for key in &mut value.folder_columns {
-                if key == "\0rating" {
-                    *key = crate::properties::RATING.to_owned();
-                }
-            }
-        }
-        if let Some(weight) = value.folder_column_weights.remove("\0rating") {
-            value
-                .folder_column_weights
-                .insert(crate::properties::RATING.into(), weight);
-        }
-        if legacy_theme {
-            value.theme = if value.light {
-                ThemeMode::Light
-            } else {
-                ThemeMode::Dark
-            };
-        }
+        let mut value = main.or(backup).unwrap_or_default();
+        value.folder_columns.retain(|key| !key.contains('\0'));
+        value
+            .folder_column_weights
+            .retain(|key, _| !key.contains('\0'));
         value.font_size = value.font_size.clamp(10., 30.);
         value.text_width = value.text_width.clamp(240., 2400.);
         value.line_spacing = value.line_spacing.clamp(1., 3.);
@@ -329,7 +310,7 @@ impl Preferences {
         if value.left_panel > 2 {
             value.left_panel = 0;
         }
-        if value.right_panel == 3 || value.right_panel > 4 {
+        if !matches!(value.right_panel, 0 | 1 | 4) {
             value.right_panel = 0;
         }
         (value, warning)
@@ -575,23 +556,19 @@ mod tests {
     }
     use super::*;
     #[test]
-    fn theme_migration_preserves_manual_choices_and_persists_system_mode() {
+    fn only_explicit_theme_choices_are_persisted() {
         let path = std::env::temp_dir().join(format!("inkstone-theme-{}.json", std::process::id()));
-        for (json, expected) in [
-            (r#"{"light":true}"#, ThemeMode::Light),
-            (r#"{"light":false}"#, ThemeMode::Dark),
-            (r#"{}"#, ThemeMode::System),
-        ] {
-            std::fs::write(&path, json).unwrap();
-            assert_eq!(Preferences::load(&path).theme, expected);
-        }
-        let prefs = Preferences {
-            light: true,
-            theme: ThemeMode::System,
-            ..Default::default()
-        };
+        std::fs::write(&path, r#"{"light":true,"right_panel":2}"#).unwrap();
+        let mut prefs = Preferences::load(&path);
+        assert_eq!(prefs.theme, ThemeMode::System);
+        assert_eq!(prefs.right_panel, 0);
+        prefs.light = true;
+        prefs.theme = ThemeMode::Dark;
         prefs.save(&path).unwrap();
-        assert_eq!(Preferences::load(&path).theme, ThemeMode::System);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(saved.get("light").is_none());
+        assert_eq!(Preferences::load(&path).theme, ThemeMode::Dark);
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_file(path.with_extension("backup")).unwrap();
     }

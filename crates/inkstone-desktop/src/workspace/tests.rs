@@ -5303,10 +5303,10 @@ fn session_restores_open_tabs_active_note_and_empty_folders(cx: &mut TestAppCont
     let prefs = inkstone_core::preferences::Preferences {
         open_paths: vec!["b.md".into(), "a.md".into()],
         active_path: Some("b.md".into()),
-        light: true,
+        theme: inkstone_core::preferences::ThemeMode::Light,
         font_size: 20.,
         left_panel: 1,
-        right_panel: 2, // Legacy outgoing links restore to the combined links panel.
+        right_panel: 1,
         search_query: "content:work".into(),
         ..Default::default()
     };
