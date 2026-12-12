@@ -58,6 +58,46 @@ fn moved_note(previous: &Index, current: &Index, old: &std::path::Path) -> Optio
     candidates.next().is_none().then(|| new.clone())
 }
 
+/// A pass owns its inputs. Events arriving while it runs belong to the next pass.
+struct RefreshBatch {
+    changed: std::collections::BTreeSet<PathBuf>,
+    known: std::collections::BTreeMap<PathBuf, String>,
+    structure_changed: bool,
+    rescan: bool,
+}
+
+impl RefreshBatch {
+    fn take(workspace: &mut Workspace) -> Self {
+        let mut changed = std::mem::take(&mut workspace.changed_paths);
+        let known = std::mem::take(&mut workspace.known_writes);
+        let structure_changed = std::mem::take(&mut workspace.structure_changed);
+        let rescan = std::mem::take(&mut workspace.rescan)
+            || (changed.is_empty() && known.is_empty() && !structure_changed);
+        // Structural refresh reads the vault. Keep known paths in that read so a
+        // delete or import cannot be hidden by bytes we wrote earlier.
+        let known = if structure_changed || rescan {
+            changed.extend(known.into_keys());
+            std::collections::BTreeMap::new()
+        } else {
+            known
+        };
+        Self {
+            changed,
+            known,
+            structure_changed,
+            rescan,
+        }
+    }
+
+    fn affects(&self, path: &std::path::Path, previous: &Index) -> bool {
+        self.rescan
+            || self.structure_changed
+            || self.changed.contains(path)
+            || self.known.contains_key(path)
+            || !previous.notes.contains_key(path)
+    }
+}
+
 impl Workspace {
     pub(super) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.loading || self.file_writes.operation_active() {
@@ -76,19 +116,7 @@ impl Workspace {
         self.refreshing = true;
         let generation = self.generation;
         let folder_revision = self.folder_revision;
-        let mut changed = std::mem::take(&mut self.changed_paths);
-        let known = std::mem::take(&mut self.known_writes);
-        let structure_changed = std::mem::take(&mut self.structure_changed);
-        let rescan = std::mem::take(&mut self.rescan)
-            || (changed.is_empty() && known.is_empty() && !structure_changed);
-        // Structural refresh reads the vault. Keep known paths in that read so a
-        // delete or import cannot be hidden by bytes we wrote earlier.
-        let known = if structure_changed || rescan {
-            changed.extend(known.into_keys());
-            std::collections::BTreeMap::new()
-        } else {
-            known
-        };
+        let batch = RefreshBatch::take(self);
         let previous = self.index.clone();
         let folders = self.ui.folders.clone();
         let mut owners = std::collections::HashSet::new();
@@ -98,6 +126,7 @@ impl Workspace {
             .filter(|t| {
                 !t.path.as_os_str().is_empty()
                     && t.preview.is_none()
+                    && batch.affects(&t.path, &previous)
                     && owners.insert(t.save.editor.entity_id())
             })
             .map(|t| {
@@ -110,6 +139,12 @@ impl Workspace {
                 )
             })
             .collect();
+        let RefreshBatch {
+            changed,
+            known,
+            structure_changed,
+            rescan,
+        } = batch;
         let task = cx.background_executor().spawn(async move {
             let _span =
                 inkstone_core::performance::span(inkstone_core::performance::Stage::FileRefresh);
@@ -146,7 +181,14 @@ impl Workspace {
                 };
                 (index, folders)
             };
-            let files = index.note_paths();
+            // An ordinary body edit keeps both path inventories intact.
+            let inventory_changed = rescan
+                || structure_changed
+                || previous.notes.len() != index.notes.len()
+                || previous.errors.len() != index.errors.len()
+                || !previous.notes.keys().eq(index.notes.keys())
+                || !previous.errors.keys().eq(index.errors.keys());
+            let files = inventory_changed.then(|| index.note_paths());
             let mut documents = vec![];
             for (id, path, baseline, draft) in requests {
                 let missing = baseline.is_some()
@@ -185,7 +227,10 @@ impl Workspace {
                         if this.folder_revision == folder_revision {
                             this.ui.folders = folders;
                         }
-                        this.files = files;
+                        let inventory_changed = files.is_some();
+                        if let Some(files) = files {
+                            this.files = files;
+                        }
                         let index_changed = !Arc::ptr_eq(&this.index, &index);
                         if index_changed {
                             if rescan || structure_changed {
@@ -272,7 +317,7 @@ impl Workspace {
                             }
                         }
                         if index_changed {
-                            this.sync_index_ui(cx);
+                            this.update_index_ui(inventory_changed, cx);
                             this.run_search(cx);
                         }
                         // Writes arriving during this pass must not wait for the
@@ -295,6 +340,10 @@ impl Workspace {
         }).detach();
     }
     pub(super) fn sync_index_ui(&mut self, cx: &mut Context<Self>) {
+        self.update_index_ui(true, cx);
+    }
+
+    fn update_index_ui(&mut self, inventory_changed: bool, cx: &mut Context<Self>) {
         self.prepare_link_paths();
         let tab_panes: Vec<_> = self
             .tabs
@@ -335,6 +384,16 @@ impl Workspace {
         }
         // The disk inventory includes attachments; freshly indexed notes can
         // precede the next disk scan and must remain visible as well.
+        if !inventory_changed {
+            if self.ui.tree_folders != self.ui.folders
+                || self.ui.prefs.sort_by != inkstone_core::file_order::SortBy::Name
+            {
+                self.ui.tree_folders = self.ui.folders.clone();
+                self.rebuild_sorted_tree(cx);
+            }
+            self.sync_reference_contexts(cx);
+            return;
+        }
         let mut files = self.index.files.clone();
         files.extend(self.index.note_paths());
         files.sort();
@@ -519,6 +578,29 @@ mod tests {
     use super::*;
     use core::prelude::v1::test;
     use std::path::Path;
+
+    #[test]
+    fn targeted_refresh_reconciles_only_affected_or_unindexed_documents() {
+        let mut index = Index::default();
+        for name in ["a.md", "b.md", "c.md"] {
+            index.update(name.into(), "body".into());
+        }
+        let mut batch = RefreshBatch {
+            changed: [PathBuf::from("a.md")].into(),
+            known: [(PathBuf::from("b.md"), "new".into())].into(),
+            structure_changed: false,
+            rescan: false,
+        };
+        for name in ["a.md", "b.md", "new.md"] {
+            assert!(batch.affects(Path::new(name), &index));
+        }
+        assert!(!batch.affects(Path::new("c.md"), &index));
+        batch.structure_changed = true;
+        assert!(batch.affects(Path::new("c.md"), &index));
+        batch.structure_changed = false;
+        batch.rescan = true;
+        assert!(batch.affects(Path::new("c.md"), &index));
+    }
 
     #[gpui::test]
     fn refreshed_tabs_follow_moves_and_close_on_deletion(cx: &mut TestAppContext) {

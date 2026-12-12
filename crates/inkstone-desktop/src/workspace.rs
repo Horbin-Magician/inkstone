@@ -282,6 +282,10 @@ impl Workspace {
                         }
                     }
                     Err(error) => {
+                        // An error may have dropped path events. Reconcile once from disk.
+                        self.rescan = true;
+                        self.refresh_requested = true;
+                        sync_paths.push(PathBuf::new());
                         self.notifications.publish(format!("文件监听错误：{error}"));
                         cx.notify();
                     }
