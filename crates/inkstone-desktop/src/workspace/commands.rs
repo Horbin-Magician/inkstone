@@ -2,6 +2,19 @@
 
 use super::ui::NameMode;
 use super::*;
+use inkstone_core::{
+    markdown_edit::{self, BlockFormat},
+    tables::{self, Operation},
+};
+
+#[derive(Clone, Copy)]
+enum SourceEdit {
+    Inline(&'static str),
+    Block(BlockFormat),
+    Link { wiki: bool },
+    Footnote,
+    Table(Operation),
+}
 
 macro_rules! commands {
     ($( $name:ident = $id:literal, $label:literal, $shortcut:literal; )*) => {
@@ -203,13 +216,8 @@ impl Workspace {
         let i = self.active.unwrap_or(0);
         self.activate_tab((i + if backwards { n - 1 } else { 1 }) % n, window, cx);
     }
-    fn wrap_selection(
-        &mut self,
-        left: &str,
-        right: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn edit_source(&mut self, command: SourceEdit, window: &mut Window, cx: &mut Context<Self>) {
+        use SourceEdit::*;
         if self.ui.name_mode.is_some()
             || self.ui.quick_open
             || self.ui.settings
@@ -217,191 +225,54 @@ impl Workspace {
         {
             return;
         }
-        if !self.ensure_active_note(window, cx) {
+        // Editing an existing table must never create a blank note.
+        let needs_note = !matches!(command, Table(op) if op != Operation::Insert);
+        if needs_note && !self.ensure_active_note(window, cx) {
             return;
         }
-        let Some(pane) = self.current_pane() else {
-            return;
-        };
-        pane.update(cx, |pane, cx| {
-            pane.reading = false;
-            pane.editor.update(cx, |state, cx| {
-                let range = state.selected_range();
-                let text = state.value();
-                if let Some(edit) =
-                    inkstone_core::markdown_edit::inline_format(&text, range, left, right)
-                {
-                    state.apply_source_edit(
-                        edit.range,
-                        &edit.replacement,
-                        edit.selection,
-                        window,
-                        cx,
-                    );
-                }
-                state.focus(window, cx);
-            });
-            cx.notify();
-        });
-    }
-    fn format_block(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ui.name_mode.is_some()
-            || self.ui.quick_open
-            || self.ui.settings
-            || self.ui.property_focus.contains_focused(window, cx)
-            || !self.ensure_active_note(window, cx)
-        {
-            return;
-        }
-        use inkstone_core::markdown_edit::BlockFormat;
-        let format = match id {
-            48 => BlockFormat::Quote,
-            49 => BlockFormat::Bullet,
-            50 => BlockFormat::Numbered,
-            51 => BlockFormat::Code,
-            52 => BlockFormat::Heading(0),
-            71 => BlockFormat::Callout,
-            _ => BlockFormat::Heading((id - 52) as u8),
-        };
-        if let Some(pane) = self.current_pane() {
-            pane.update(cx, |p, cx| {
-                p.reading = false;
-                p.editor.update(cx, |s, cx| {
-                    if let Some(edit) = inkstone_core::markdown_edit::block_format(
-                        &s.value(),
-                        s.selected_range(),
-                        format,
-                    ) {
-                        s.apply_source_edit(
-                            edit.range,
-                            &edit.replacement,
-                            edit.selection,
-                            window,
-                            cx,
-                        );
-                        s.focus(window, cx);
-                    }
-                });
-                cx.notify();
-            });
-        }
-    }
-    fn insert_footnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ui.name_mode.is_some()
-            || self.ui.quick_open
-            || self.ui.settings
-            || self.ui.property_focus.contains_focused(window, cx)
-            || !self.ensure_active_note(window, cx)
-        {
-            return;
-        }
-        if let Some(pane) = self.current_pane() {
-            pane.update(cx, |p, cx| {
-                let mut inserted = false;
-                p.editor.update(cx, |s, cx| {
-                    if let Some(edit) = inkstone_core::markdown_edit::insert_footnote(
-                        &s.value(),
-                        s.selected_range(),
-                    ) && s.apply_source_edit(
-                        edit.range,
-                        &edit.replacement,
-                        edit.selection,
-                        window,
-                        cx,
-                    ) {
-                        p.reading = false;
-                        inserted = true;
-                        s.focus(window, cx);
-                    }
-                });
-                if inserted {
-                    p.open_new_footnote(window, cx);
-                }
-                cx.notify();
-            });
-        }
-    }
-    fn insert_link(&mut self, wiki: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ui.name_mode.is_some()
-            || self.ui.quick_open
-            || self.ui.settings
-            || self.ui.property_focus.contains_focused(window, cx)
-            || !self.ensure_active_note(window, cx)
-        {
-            return;
-        }
-        if let Some(pane) = self.current_pane() {
-            pane.update(cx, |p, cx| {
-                p.reading = false;
-                p.editor.update(cx, |s, cx| {
-                    if let Some(edit) = inkstone_core::markdown_edit::insert_link(
-                        &s.value(),
-                        s.selected_range(),
-                        wiki,
-                    ) {
-                        let applied = s.apply_source_edit(
-                            edit.range,
-                            &edit.replacement,
-                            edit.selection,
-                            window,
-                            cx,
-                        );
-                        if applied && wiki {
-                            s.request_completions(window, cx);
-                        }
-                        s.focus(window, cx);
-                    }
-                });
-                cx.notify();
-            });
-        }
-    }
-    fn edit_table(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ui.name_mode.is_some()
-            || self.ui.quick_open
-            || self.ui.settings
-            || self.ui.property_focus.contains_focused(window, cx)
-        {
-            return;
-        }
-        if id == 60 && !self.ensure_active_note(window, cx) {
-            return;
-        }
-        use inkstone_core::tables::Operation;
-        let operation = match id {
-            60 => Operation::Insert,
-            61 => Operation::AddRow,
-            62 => Operation::RemoveRow,
-            63 => Operation::AddColumn,
-            64 => Operation::RemoveColumn,
-            65 => Operation::Left,
-            66 => Operation::Center,
-            _ => Operation::Right,
-        };
         let mut applied = false;
         if let Some(pane) = self.current_pane() {
-            pane.update(cx, |p, cx| {
-                p.editor.update(cx, |s, cx| {
-                    if let Some(edit) =
-                        inkstone_core::tables::edit(&s.value(), s.selected_range(), operation)
-                    {
-                        applied = s.apply_source_edit(
+            pane.update(cx, |pane, cx| {
+                pane.editor.update(cx, |state, cx| {
+                    let text = state.value();
+                    let range = state.selected_range();
+                    let edit = match command {
+                        Inline(marker) => {
+                            markdown_edit::inline_format(&text, range, marker, marker)
+                        }
+                        Block(format) => markdown_edit::block_format(&text, range, format),
+                        Link { wiki } => markdown_edit::insert_link(&text, range, wiki),
+                        Footnote => markdown_edit::insert_footnote(&text, range),
+                        Table(op) => tables::edit(&text, range, op),
+                    };
+                    if let Some(edit) = edit {
+                        applied = state.apply_source_edit(
                             edit.range,
                             &edit.replacement,
                             edit.selection,
                             window,
                             cx,
                         );
-                        s.focus(window, cx);
+                        if applied && matches!(command, Link { wiki: true }) {
+                            state.request_completions(window, cx);
+                        }
+                        if applied || !matches!(command, Footnote) {
+                            state.focus(window, cx);
+                        }
+                    } else if matches!(command, Inline(_)) {
+                        state.focus(window, cx);
                     }
                 });
-                if applied {
-                    p.reading = false;
+                if applied || matches!(command, Inline(_) | Block(_) | Link { .. }) {
+                    pane.reading = false;
+                }
+                if applied && matches!(command, Footnote) {
+                    pane.open_new_footnote(window, cx);
                 }
                 cx.notify();
             });
         }
-        if !applied {
+        if !applied && matches!(command, Table(_)) {
             self.notifications.publish(
                 "请在独立表格的单元格中操作，并完成输入法组词；结构编辑暂支持最多 10 万个单元格。"
                     .into(),
@@ -416,6 +287,7 @@ impl Workspace {
     ) {
         self.command_open = false;
         use CommandId as Cmd;
+        use SourceEdit::*;
         let Some(command) = Cmd::from_id(id) else {
             return;
         };
@@ -535,9 +407,9 @@ impl Workspace {
                     });
                 }
             }
-            Cmd::Bold => self.wrap_selection("**", "**", window, cx),
-            Cmd::Italic => self.wrap_selection("*", "*", window, cx),
-            Cmd::WikiLink => self.insert_link(true, window, cx),
+            Cmd::Bold => self.edit_source(Inline("**"), window, cx),
+            Cmd::Italic => self.edit_source(Inline("*"), window, cx),
+            Cmd::WikiLink => self.edit_source(Link { wiki: true }, window, cx),
             Cmd::Pin => {
                 if self.views.secondary_focused
                     && let Some(split) = &mut self.views.split
@@ -582,37 +454,37 @@ impl Workspace {
             Cmd::NextTab => self.cycle_tab(false, window, cx),
             Cmd::PreviousTab => self.cycle_tab(true, window, cx),
             Cmd::Duplicate => self.duplicate_current(window, cx),
-            Cmd::Strike => self.wrap_selection("~~", "~~", window, cx),
-            Cmd::Highlight => self.wrap_selection("==", "==", window, cx),
-            Cmd::InlineCode => self.wrap_selection("`", "`", window, cx),
-            Cmd::Quote
-            | Cmd::Bullet
-            | Cmd::Numbered
-            | Cmd::CodeBlock
-            | Cmd::Paragraph
-            | Cmd::Heading1
-            | Cmd::Heading2
-            | Cmd::Heading3
-            | Cmd::Heading4
-            | Cmd::Heading5
-            | Cmd::Heading6 => self.format_block(id, window, cx),
-            Cmd::MarkdownLink => self.insert_link(false, window, cx),
-            Cmd::InsertTable
-            | Cmd::AddRow
-            | Cmd::DeleteRow
-            | Cmd::AddColumn
-            | Cmd::DeleteColumn
-            | Cmd::AlignLeft
-            | Cmd::AlignCenter
-            | Cmd::AlignRight => self.edit_table(id, window, cx),
+            Cmd::Strike => self.edit_source(Inline("~~"), window, cx),
+            Cmd::Highlight => self.edit_source(Inline("=="), window, cx),
+            Cmd::InlineCode => self.edit_source(Inline("`"), window, cx),
+            Cmd::Quote => self.edit_source(Block(BlockFormat::Quote), window, cx),
+            Cmd::Bullet => self.edit_source(Block(BlockFormat::Bullet), window, cx),
+            Cmd::Numbered => self.edit_source(Block(BlockFormat::Numbered), window, cx),
+            Cmd::CodeBlock => self.edit_source(Block(BlockFormat::Code), window, cx),
+            Cmd::Paragraph => self.edit_source(Block(BlockFormat::Heading(0)), window, cx),
+            Cmd::Heading1 => self.edit_source(Block(BlockFormat::Heading(1)), window, cx),
+            Cmd::Heading2 => self.edit_source(Block(BlockFormat::Heading(2)), window, cx),
+            Cmd::Heading3 => self.edit_source(Block(BlockFormat::Heading(3)), window, cx),
+            Cmd::Heading4 => self.edit_source(Block(BlockFormat::Heading(4)), window, cx),
+            Cmd::Heading5 => self.edit_source(Block(BlockFormat::Heading(5)), window, cx),
+            Cmd::Heading6 => self.edit_source(Block(BlockFormat::Heading(6)), window, cx),
+            Cmd::MarkdownLink => self.edit_source(Link { wiki: false }, window, cx),
+            Cmd::InsertTable => self.edit_source(Table(Operation::Insert), window, cx),
+            Cmd::AddRow => self.edit_source(Table(Operation::AddRow), window, cx),
+            Cmd::DeleteRow => self.edit_source(Table(Operation::RemoveRow), window, cx),
+            Cmd::AddColumn => self.edit_source(Table(Operation::AddColumn), window, cx),
+            Cmd::DeleteColumn => self.edit_source(Table(Operation::RemoveColumn), window, cx),
+            Cmd::AlignLeft => self.edit_source(Table(Operation::Left), window, cx),
+            Cmd::AlignCenter => self.edit_source(Table(Operation::Center), window, cx),
+            Cmd::AlignRight => self.edit_source(Table(Operation::Right), window, cx),
             Cmd::CloseOthers | Cmd::CloseRight | Cmd::CloseUnpinned => self.close_tab_group(
                 self.active.and_then(|i| self.tabs.get(i)).map(|t| t.id),
                 id - Cmd::CloseOthers as usize,
                 window,
                 cx,
             ),
-            Cmd::Callout => self.format_block(id, window, cx),
-            Cmd::Footnote => self.insert_footnote(window, cx),
+            Cmd::Callout => self.edit_source(Block(BlockFormat::Callout), window, cx),
+            Cmd::Footnote => self.edit_source(Footnote, window, cx),
             Cmd::EditFootnote => {
                 if let Some(pane) = self.current_pane() {
                     pane.update(cx, |p, cx| {
