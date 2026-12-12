@@ -1,6 +1,6 @@
 # 项目状态
 
-更新于 2026-11-30。墨砚支持 Apple Silicon macOS 和 Windows x64，本地笔记使用 UTF-8 Markdown 文件。版本功能见 [0.7.1 发布说明](releases/0.7.1.md)，操作步骤见[使用指南](GUIDE.md)。
+更新于 2026-12-12。墨砚支持 Apple Silicon macOS 和 Windows x64，本地笔记使用 UTF-8 Markdown 文件。版本功能见 [0.7.2 发布说明](releases/0.7.2.md)，操作步骤见[使用指南](GUIDE.md)。
 
 ## 当前行为
 

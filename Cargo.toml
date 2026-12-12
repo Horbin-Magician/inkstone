@@ -4,7 +4,7 @@ members = ["crates/inkstone-core", "crates/inkstone-desktop", "crates/inkstone-a
 exclude = ["vendor/gpui-base", "vendor/gpui-component", "vendor/markdown"]
 
 [workspace.package]
-version = "0.7.1"
+version = "0.7.2"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
