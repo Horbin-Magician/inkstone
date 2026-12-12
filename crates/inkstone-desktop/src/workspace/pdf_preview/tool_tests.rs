@@ -212,6 +212,12 @@ fn markdown_button_reads_attachment_and_returns_to_pdf(cx: &mut TestAppContext) 
             let tab = w.tabs.iter().find(|t| t.path == renamed).unwrap();
             assert_eq!(tab.save.path.borrow().as_path(), renamed);
             assert_eq!(tab.pane.read(cx).current_path, renamed);
+            let store = &reader.read(cx).store;
+            store.save_position(&Position::default()).unwrap();
+            assert!(
+                inkstone_core::properties::reading_position(&root.join("renamed.pdf")).exists()
+            );
+            assert!(!inkstone_core::properties::reading_position(&root.join("paper.pdf")).exists());
         })
         .unwrap();
 }

@@ -123,8 +123,10 @@ impl Workspace {
                     .vault
                     .as_ref()
                     .ok_or_else(|| anyhow::anyhow!("笔记库已关闭"))?;
+                let source = std::fs::File::open(vault.file_path(&target)?)?;
+                source.try_lock_shared()?;
                 anyhow::ensure!(
-                    std::fs::metadata(vault.file_path(&target)?)?.modified()? == stamp,
+                    source.metadata()?.modified()? == stamp,
                     "PDF 已更改，请重新解析"
                 );
                 let attachment_path = inkstone_core::properties::parsed_markdown(&target);

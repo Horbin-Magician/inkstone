@@ -69,15 +69,29 @@ impl Mark {
     }
 }
 
-pub(super) struct Store(PathBuf);
+pub(super) struct Store {
+    pdf: PathBuf,
+    marks: PathBuf,
+}
 
 impl Store {
     pub fn new(pdf: &Path) -> Self {
-        Self(inkstone_core::properties::annotations(pdf))
+        Self {
+            pdf: pdf.to_owned(),
+            marks: inkstone_core::properties::annotations(pdf),
+        }
+    }
+
+    // Vault moves lock the original file exclusively until all sidecars move.
+    // A stale reader must not recreate orphan records at the former path.
+    fn guard_source(&self) -> Result<File> {
+        let pdf = File::open(&self.pdf)?;
+        pdf.try_lock_shared()?;
+        Ok(pdf)
     }
 
     pub(super) fn position(&self) -> super::Position {
-        File::open(self.0.with_extension("position"))
+        File::open(inkstone_core::properties::reading_position(&self.pdf))
             .ok()
             .and_then(|f| serde_json::from_reader::<_, super::Position>(BufReader::new(f)).ok())
             .filter(|p| p.page >= 0 && (0.25..=4.).contains(&p.zoom))
@@ -85,16 +99,17 @@ impl Store {
     }
 
     pub(super) fn save_position(&self, position: &super::Position) -> Result<()> {
+        let _source = self.guard_source()?;
         let mut temp = tempfile::Builder::new()
             .prefix(".inkstone-")
-            .tempfile_in(self.0.parent().unwrap())?;
+            .tempfile_in(self.marks.parent().unwrap())?;
         serde_json::to_writer(temp.as_file_mut(), position)?;
-        temp.persist(self.0.with_extension("position"))?;
+        temp.persist(inkstone_core::properties::reading_position(&self.pdf))?;
         Ok(())
     }
 
     pub fn read(&self) -> Result<Vec<Mark>> {
-        match File::open(&self.0) {
+        match File::open(&self.marks) {
             Ok(file) => Ok(serde_json::from_reader(BufReader::new(file))?),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(e.into()),
@@ -102,12 +117,13 @@ impl Store {
     }
 
     pub fn change(&self, original: Option<&Mark>, replacement: Option<Mark>) -> Result<Vec<Mark>> {
+        let _source = self.guard_source()?;
         let lock = File::options()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .open(self.0.with_extension("lock"))?;
+            .open(self.marks.with_extension("lock"))?;
         lock.try_lock()?;
         let mut marks = self.read()?;
         if let Some(old) = original {
@@ -127,10 +143,10 @@ impl Store {
         }
         let mut temp = tempfile::Builder::new()
             .prefix(".inkstone-")
-            .tempfile_in(self.0.parent().unwrap())?;
+            .tempfile_in(self.marks.parent().unwrap())?;
         serde_json::to_writer(temp.as_file_mut(), &marks)?;
         temp.as_file().sync_all()?;
-        temp.persist(&self.0)?;
+        temp.persist(&self.marks)?;
         Ok(marks)
     }
 }
@@ -142,6 +158,7 @@ mod tests {
     fn merge_changes_and_preserve_unreadable_data() {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::new(&folder.path().join("论文.pdf"));
+        std::fs::write(&store.pdf, "pdf").unwrap();
         let a = Mark {
             page: 0,
             bytes: 0..3,
@@ -155,13 +172,18 @@ mod tests {
             page: 1,
             ..a.clone()
         };
+        let moving = File::open(&store.pdf).unwrap();
+        moving.try_lock().unwrap();
+        assert!(store.change(None, Some(a.clone())).is_err());
+        assert!(store.save_position(&Default::default()).is_err());
+        moving.unlock().unwrap();
         store.change(None, Some(a.clone())).unwrap();
         store.change(None, Some(b.clone())).unwrap();
         store.change(Some(&a), None).unwrap();
         assert_eq!(store.read().unwrap(), vec![b]);
         assert!(store.change(Some(&a), None).is_err());
-        std::fs::write(&store.0, "{").unwrap();
+        std::fs::write(&store.marks, "{").unwrap();
         assert!(store.change(None, Some(a)).is_err());
-        assert_eq!(std::fs::read(&store.0).unwrap(), b"{");
+        assert_eq!(std::fs::read(&store.marks).unwrap(), b"{");
     }
 }
