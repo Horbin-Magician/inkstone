@@ -35,11 +35,19 @@ impl Workspace {
         from: &std::path::Path,
     ) -> Arc<Vec<crate::editor_links::CompletionPath>> {
         self.prepare_link_paths();
-        if let Some(paths) = self.link_paths.get(from) {
-            return paths.clone();
+        // A blank tab has no parent, unlike a root-level note. Shortest
+        // links use this distinction when two directories share a filename.
+        let key = match self.ui.prefs.link_format {
+            inkstone_core::locations::LinkFormat::Absolute => None,
+            _ => from.parent().map(PathBuf::from),
+        };
+        if let Some(paths) = self.link_paths.get(&key).and_then(std::sync::Weak::upgrade) {
+            return paths;
         }
+        // Only panes and pending completion requests own full candidate lists.
+        self.link_paths.retain(|_, paths| paths.strong_count() != 0);
         let paths = self.link_paths_for(from);
-        self.link_paths.insert(from.to_path_buf(), paths.clone());
+        self.link_paths.insert(key, Arc::downgrade(&paths));
         paths
     }
     pub(super) fn link_paths_for(
@@ -507,6 +515,43 @@ mod tests {
     use core::prelude::v1::test;
     use gpui_component::input::{CompletionProvider, Rope};
     use inkstone_core::locations::LinkFormat;
+
+    #[gpui::test]
+    fn completion_cache_shares_directories_and_releases_closed_panes(cx: &mut TestAppContext) {
+        use std::path::Path;
+        cx.update(gpui_kit::init);
+        let handle = cx.add_window(Workspace::new);
+        handle
+            .update(cx, |w, _, _| {
+                let mut index = Index::default();
+                for file in ["a.md", "d/a.md", "e/a.md"] {
+                    index.update(file.into(), "# header".into());
+                }
+                w.index = Arc::new(index);
+                for format in [
+                    LinkFormat::Shortest,
+                    LinkFormat::Relative,
+                    LinkFormat::Absolute,
+                ] {
+                    w.ui.prefs.link_format = format;
+                    let first = w.cached_link_paths(Path::new("d/one.md"));
+                    let weak = Arc::downgrade(&first);
+                    assert!(Arc::ptr_eq(
+                        &first,
+                        &w.cached_link_paths(Path::new("d/two.md"))
+                    ));
+                    for name in ["e/one.md", "x.md", ""] {
+                        let path = Path::new(name);
+                        let other = w.cached_link_paths(path);
+                        assert_eq!(*other, *w.link_paths_for(path));
+                        assert_eq!(Arc::ptr_eq(&first, &other), format == LinkFormat::Absolute);
+                    }
+                    drop(first);
+                    assert!(weak.upgrade().is_none());
+                }
+            })
+            .unwrap();
+    }
 
     #[gpui::test]
     fn attachment_picker_many_folders_stays_in_window_and_scrolls(cx: &mut TestAppContext) {

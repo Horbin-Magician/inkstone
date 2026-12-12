@@ -178,7 +178,10 @@ pub struct Workspace {
     recoveries_loading: bool,
     folder_metadata: folder_list::Metadata,
     index: Arc<Index>,
-    link_paths: std::collections::HashMap<PathBuf, Arc<Vec<crate::editor_links::CompletionPath>>>,
+    link_paths: std::collections::HashMap<
+        Option<PathBuf>,
+        std::sync::Weak<Vec<crate::editor_links::CompletionPath>>,
+    >,
     link_paths_key: Option<(Arc<Index>, inkstone_core::locations::LinkFormat, bool)>,
     search: Entity<InputState>,
     search_results: Vec<SearchHit>,
