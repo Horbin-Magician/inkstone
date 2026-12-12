@@ -42,6 +42,14 @@ jobs:
       - run: cargo fmt --all --check
       - run: python -m unittest discover -s packaging -p "test_*.py"
       - run: cargo test --workspace --locked
+      - name: Install pinned PDFium beside the desktop test binary
+        run: python packaging/pdfium.py ${{ runner.os == 'Windows' && 'win-x64' || 'mac-arm64' }} target/debug/deps
+      - name: Run offline PDFium reader and import tests
+        run: >-
+          cargo test --workspace --locked --bin inkstone -- --ignored --test-threads=1
+          workspace::pdf_preview::
+          workspace::paper_tasks::tests::recognition_uses_catalog_additions_and_explicit_requests
+          workspace::extras::tests::imported_paper_is_recognized_while_attachment_link_waits_for_composition
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Install NSIS
         if: runner.os == 'Windows'

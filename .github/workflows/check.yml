@@ -45,6 +45,14 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+      - name: Install pinned PDFium beside the desktop test binary
+        run: python packaging/pdfium.py ${{ runner.os == 'Windows' && 'win-x64' || 'mac-arm64' }} target/debug/deps
+      - name: Run offline PDFium reader and import tests
+        run: >-
+          cargo test --workspace --locked --bin inkstone -- --ignored --test-threads=1
+          workspace::pdf_preview::
+          workspace::paper_tasks::tests::recognition_uses_catalog_additions_and_explicit_requests
+          workspace::extras::tests::imported_paper_is_recognized_while_attachment_link_waits_for_composition
   vendor:
     name: Vendor regression (${{ matrix.os }})
     strategy:
