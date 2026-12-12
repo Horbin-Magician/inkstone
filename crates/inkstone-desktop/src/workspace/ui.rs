@@ -1093,9 +1093,11 @@ impl Workspace {
                 let path = folder.clone();
                 let generation = self.generation;
                 let write_ticket = self.file_writes.begin();
-                let task = cx
-                    .background_executor()
-                    .spawn(async move { vault.create_folder(&path) });
+                let task = cx.background_executor().spawn(async move {
+                    vault
+                        .create_folder(&path)
+                        .map(|()| vault.file_revision(&path).ok())
+                });
                 cx.spawn(async move |this, cx| {
                     let result = task.await;
                     let _ = this.update(cx, |this, cx| {
@@ -1104,7 +1106,8 @@ impl Workspace {
                             return;
                         }
                         let message = match result {
-                            Ok(()) => {
+                            Ok(revision) => {
+                                this.file_history.created(&folder, true, revision);
                                 for path in folder.ancestors().filter(|p| !p.as_os_str().is_empty())
                                 {
                                     if !this.ui.folders.iter().any(|p| p == path) {

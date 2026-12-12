@@ -102,6 +102,7 @@ impl Workspace {
             let text = tab.save.text_snapshot(cx).to_string();
             let vault = vault.clone();
             let draft = save.draft.borrow().as_ref().map(|state| state.io.clone());
+            let created = baseline.is_none();
             let job = super::save_coordinator::SaveJob::new(vault, path, baseline, text, draft);
             // Independent document saves may overlap, but exclusive operations
             // must wait for the worker even if the originating view disappears.
@@ -119,7 +120,11 @@ impl Workspace {
                     if this.generation != generation {
                         return;
                     }
-                    if let (Some(before), Some(after)) = (previous_revision, saved_revision) {
+                    if created {
+                        this.file_history
+                            .created(&save.path.borrow(), false, saved_revision);
+                    } else if let (Some(before), Some(after)) = (previous_revision, saved_revision)
+                    {
                         this.file_history.replaced(&before, &after);
                     }
                     let saved = {

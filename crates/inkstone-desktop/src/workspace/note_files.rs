@@ -168,8 +168,8 @@ impl Workspace {
                 let revision = vault.file_revision(&path)?;
                 vault.rename_note(&path, &dest, &baseline)?;
                 (
-                    file_undo::FileUndo::Move {
-                        original: path.clone(),
+                    file_undo::FileUndo::Relocate {
+                        original: Some(path.clone()),
                         current: dest.clone(),
                         folder: false,
                         revision,
@@ -227,7 +227,7 @@ impl Workspace {
                         this.apply_relocated_index(&removed, None, false, prepared, cx);
                         this.persist_workspace(cx);
                     }
-                    Ok((file_undo::FileUndo::Move { current: path, .. }, edits, prepared)) => {
+                    Ok((file_undo::FileUndo::Relocate { current: path, .. }, edits, prepared)) => {
                         let old = this.tabs[index].path.clone();
                         for item in this
                             .ui

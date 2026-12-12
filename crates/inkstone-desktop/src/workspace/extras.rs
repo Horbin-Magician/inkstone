@@ -76,9 +76,14 @@ impl Workspace {
         let reserved = self.tabs.iter().map(|t| t.path.clone()).collect::<Vec<_>>();
         let generation = self.generation;
         let write_ticket = self.file_writes.begin();
-        let task = cx
-            .background_executor()
-            .spawn(async move { vault.duplicate_note(&source, &text, &reserved) });
+        let task = cx.background_executor().spawn(async move {
+            vault
+                .duplicate_note(&source, &text, &reserved)
+                .map(|(path, receipt)| {
+                    let revision = vault.file_revision(&path).ok();
+                    (path, receipt, revision)
+                })
+        });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -87,7 +92,8 @@ impl Workspace {
                     return;
                 }
                 match result {
-                    Ok((path, receipt)) => {
+                    Ok((path, receipt, revision)) => {
+                        this.file_history.created(&path, false, revision);
                         this.notifications
                             .publish(format!("已创建副本：{}", path.display()));
                         this.note_indexed_change(path.clone(), receipt.text.clone(), window, cx);
@@ -343,13 +349,16 @@ impl Workspace {
                 }
                 (
                     edits,
-                    file_undo::FileUndo::Move {
-                        original: from.clone(),
+                    (!undoing).then(|| file_undo::FileUndo::Relocate {
+                        original: Some(from.clone()),
                         current: to.clone(),
                         folder,
                         revision,
-                    },
+                    }),
                 )
+            } else if let Some(revision) = undo_revision {
+                vault.trash_created(&from, &revision)?;
+                (vec![], None)
             } else {
                 let stored = if folder {
                     vault.trash_folder(&from)?
@@ -358,11 +367,13 @@ impl Workspace {
                 };
                 (
                     vec![],
-                    file_undo::FileUndo::Restore(inkstone_core::vault::TrashEntry {
-                        original: from.clone(),
-                        stored,
-                        directory: folder,
-                    }),
+                    Some(file_undo::FileUndo::Restore(
+                        inkstone_core::vault::TrashEntry {
+                            original: from.clone(),
+                            stored,
+                            directory: folder,
+                        },
+                    )),
                 )
             };
             let prepared = super::file_sync::PreparedRelocation::new(
@@ -382,10 +393,10 @@ impl Workspace {
                 }
                 match result {
                     Ok((edits, prepared, undo)) => {
-                        if undoing {
-                            this.file_history.complete_undo();
-                        } else {
+                        if let Some(undo) = undo {
                             this.file_history.push(undo);
+                        } else {
+                            this.file_history.complete_undo();
                         }
                         if let Some(new) = &new {
                             this.ui.prefs.locations.relocate(&old, new);
@@ -468,7 +479,9 @@ impl Workspace {
                             .and_then(|id| this.tabs.iter().position(|t| t.id == id))
                             .or_else(|| (!this.tabs.is_empty()).then_some(0));
                         this.remove_missing_views();
-                        this.notifications.publish(if undoing {
+                        this.notifications.publish(if undoing && new.is_none() {
+                            format!("已撤回新建并移入回收站：{}", old.display())
+                        } else if undoing {
                             format!("已撤回文件操作：{}", old.display())
                         } else if new.is_some() {
                             "已移动。".into()

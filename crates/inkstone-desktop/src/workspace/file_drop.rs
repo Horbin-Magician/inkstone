@@ -160,6 +160,10 @@ impl Workspace {
                 .map(|path| {
                     vault
                         .import_attachment_to(&folder, &path)
+                        .map(|imported| {
+                            let revision = vault.file_revision(&imported).ok();
+                            (imported, revision)
+                        })
                         .map_err(|error| format!("{}：{error}", path.display()))
                 })
                 .collect::<Vec<_>>()
@@ -171,11 +175,17 @@ impl Workspace {
                 if this.generation != generation {
                     return;
                 }
-                let count = results.iter().filter(|result| result.is_ok()).count();
-                let errors = results
-                    .into_iter()
-                    .filter_map(Result::err)
-                    .collect::<Vec<_>>();
+                let mut count = 0;
+                let mut errors = vec![];
+                for result in results {
+                    match result {
+                        Ok((path, revision)) => {
+                            this.file_history.created(&path, false, revision);
+                            count += 1;
+                        }
+                        Err(error) => errors.push(error),
+                    }
+                }
                 this.notifications.publish(if errors.is_empty() {
                     format!("已导入 {count} 个文件")
                 } else {

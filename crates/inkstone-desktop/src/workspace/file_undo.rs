@@ -9,8 +9,9 @@ const HISTORY_LIMIT: usize = 50;
 
 #[derive(Clone)]
 pub(super) enum FileUndo {
-    Move {
-        original: PathBuf,
+    Relocate {
+        // New files have no prior location. Undo moves them to recoverable trash.
+        original: Option<PathBuf>,
         current: PathBuf,
         folder: bool,
         revision: FileRevision,
@@ -29,16 +30,33 @@ impl FileHistory {
         self.0.push_back(entry);
     }
 
-    // An atomic save replaces the inode. Carry the new revision through all
-    // prior moves of this object, including nested folder moves and path reuse.
+    pub(super) fn created(&mut self, path: &Path, folder: bool, revision: Option<FileRevision>) {
+        if let Some(revision) = revision {
+            self.push(FileUndo::Relocate {
+                original: None,
+                current: path.to_owned(),
+                folder,
+                revision,
+            });
+        }
+    }
+
+    // Atomic saves replace the inode. Move history follows the new revision,
+    // but a file saved again is no longer an untouched creation.
     pub(super) fn replaced(&mut self, before: &FileRevision, after: &FileRevision) {
-        for item in &mut self.0 {
-            if let FileUndo::Move { revision, .. } = item
+        self.0.retain_mut(|item| {
+            if let FileUndo::Relocate {
+                original, revision, ..
+            } = item
                 && revision == before
             {
+                if original.is_none() {
+                    return false;
+                }
                 *revision = after.clone();
             }
-        }
+            true
+        });
     }
 
     pub(super) fn restored(&mut self, stored: &Path) {
@@ -48,8 +66,15 @@ impl FileHistory {
 
     pub(super) fn label(&self) -> Option<String> {
         Some(match self.0.back()? {
-            FileUndo::Move {
-                original, current, ..
+            FileUndo::Relocate {
+                original: None,
+                current,
+                ..
+            } => format!("撤回新建并移入回收站：{}", current.display()),
+            FileUndo::Relocate {
+                original: Some(original),
+                current,
+                ..
             } => {
                 let action = if original.parent() == current.parent() {
                     "重命名"
@@ -87,17 +112,18 @@ impl Workspace {
         };
         self.flush_document_views(window, cx);
         let (target, folder) = match &entry {
-            FileUndo::Move {
+            FileUndo::Relocate {
                 original, folder, ..
-            } => (original, *folder),
-            FileUndo::Restore(entry) => (&entry.original, entry.directory),
+            } => (original.as_deref(), *folder),
+            FileUndo::Restore(entry) => (Some(entry.original.as_path()), entry.directory),
         };
         // A new unsaved document may reserve the original path even before it
         // exists on disk. Never join unrelated document owners during undo.
-        if self
-            .tabs
-            .iter()
-            .any(|tab| tab.path == *target || (folder && tab.path.starts_with(target)))
+        if let Some(target) = target
+            && self
+                .tabs
+                .iter()
+                .any(|tab| tab.path == target || (folder && tab.path.starts_with(target)))
         {
             self.notifications
                 .publish(format!("原路径已在使用，无法撤回：{}", target.display()));
@@ -105,13 +131,13 @@ impl Workspace {
             return;
         }
         match entry {
-            FileUndo::Move {
+            FileUndo::Relocate {
                 original,
                 current,
                 folder,
                 revision,
             } => {
-                self.change_tree_path(current, Some(original), folder, Some(revision), window, cx);
+                self.change_tree_path(current, original, folder, Some(revision), window, cx);
             }
             FileUndo::Restore(entry) => self.restore_entry(entry, true, window, cx),
         }
@@ -326,5 +352,138 @@ mod tests {
         visual.run_until_parked();
         assert_eq!(vault.read(source).unwrap().unwrap(), "[[/a]]");
         assert!(vault.root.join("a.md").exists());
+    }
+
+    #[gpui::test]
+    fn undo_new_note_copy_and_empty_folder_preserves_new_edits(cx: &mut TestAppContext) {
+        let (_temp, vault, handle) = workspace(cx);
+        for (mode, parent, name) in [
+            (ui::NameMode::Folder, "", "notes"),
+            (ui::NameMode::New, "notes", "new"),
+        ] {
+            handle
+                .update(cx, |w, window, cx| {
+                    w.begin_tree_name(mode, parent.into(), window, cx);
+                    w.name.update(cx, |s, cx| s.set_value(name, window, cx));
+                    w.submit_name(window, cx);
+                })
+                .unwrap();
+            cx.run_until_parked();
+        }
+        let note = Path::new("notes/new.md");
+        assert!(vault.root.join(note).is_file());
+        handle
+            .update(cx, |w, window, cx| {
+                assert_eq!(w.file_history.0.len(), 2);
+                w.duplicate_current(window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let copy = handle
+            .update(cx, |w, window, cx| {
+                let copy = w.tabs[1].path.clone();
+                w.undo_file_operation(window, cx);
+                copy
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert!(!vault.root.join(&copy).exists());
+        assert!(vault.root.join(note).is_file());
+        handle
+            .update(cx, |w, window, cx| {
+                assert_eq!(w.tabs.len(), 1);
+                let editor = w.tabs[0].save.editor.clone();
+                editor.update(cx, |s, cx| {
+                    s.replace_text_in_range(None, "keep", window, cx)
+                });
+                w.undo_file_operation(window, cx);
+                assert!(!w.file_writes.operation_active());
+                assert_eq!(editor.read(cx).value(), "keep");
+                editor.update(cx, |s, cx| s.set_value("", window, cx));
+                w.undo_file_operation(window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert!(!vault.root.join(note).exists());
+        let extra = vault.root.join("notes/.extra");
+        fs::write(&extra, "hidden").unwrap();
+        handle
+            .update(cx, |w, window, cx| w.undo_file_operation(window, cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(extra.is_file());
+        fs::remove_file(extra).unwrap();
+        handle
+            .update(cx, |w, window, cx| w.undo_file_operation(window, cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(!vault.root.join("notes").exists());
+        assert_eq!(vault.trash_entries().unwrap().len(), 3);
+    }
+
+    #[gpui::test]
+    fn import_undo_uses_the_actual_copy_and_skips_failed_imports(cx: &mut TestAppContext) {
+        let (temp, vault, handle) = workspace(cx);
+        let source = temp.path().join("a.md");
+        fs::write(&source, "imported").unwrap();
+        handle
+            .update(cx, |w, window, cx| {
+                w.import_tree_files(
+                    vec![source.clone(), temp.path().join("missing")],
+                    PathBuf::new(),
+                    window,
+                    cx,
+                );
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let copy = vault.root.join("a 1.md");
+        assert!(copy.is_file());
+        handle
+            .update(cx, |w, window, cx| {
+                assert_eq!(w.file_history.0.len(), 1);
+                w.undo_file_operation(window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert!(!copy.exists());
+        assert_eq!(fs::read_to_string(source).unwrap(), "imported");
+        assert_eq!(
+            fs::read_to_string(vault.root.join("a.md")).unwrap(),
+            "first"
+        );
+    }
+
+    #[gpui::test]
+    fn saving_a_new_note_again_retires_only_its_creation(cx: &mut TestAppContext) {
+        let (_temp, vault, handle) = workspace(cx);
+        handle
+            .update(cx, |w, window, cx| {
+                w.name.update(cx, |s, cx| s.set_value("new", window, cx));
+                w.create_note(window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        handle
+            .update(cx, |w, window, cx| {
+                assert_eq!(w.file_history.0.len(), 1);
+                w.tabs[0].save.editor.clone().update(cx, |s, cx| {
+                    s.replace_text_in_range(None, "keep", window, cx)
+                });
+                w.save_current(window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        handle
+            .update(cx, |w, window, cx| {
+                assert!(w.file_history.0.is_empty());
+                w.undo_file_operation(window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            fs::read_to_string(vault.root.join("new.md")).unwrap(),
+            "keep"
+        );
     }
 }
