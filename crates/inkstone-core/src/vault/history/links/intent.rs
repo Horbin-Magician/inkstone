@@ -1,44 +1,8 @@
 //! Durable rename intent, resolved by filesystem identity rather than path presence.
 use super::*;
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
-struct Identity {
-    volume: u64,
-    file: u64,
-    created: Option<SystemTime>,
-}
-fn identity(path: &Path) -> Result<Identity, VaultError> {
-    let meta = fs::symlink_metadata(path)?;
-    if is_reparse(&meta) || (!meta.is_file() && !meta.is_dir()) {
-        return Err(invalid());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        Ok(Identity {
-            volume: meta.dev(),
-            file: meta.ino(),
-            created: meta.created().ok(),
-        })
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        };
-        let file = OpenOptions::new()
-            .read(true)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(path)?;
-        let (volume, high, low) = SaveGuard::identity(&file)?;
-        Ok(Identity {
-            volume: volume.into(),
-            file: (u64::from(high) << 32) | u64::from(low),
-            created: meta.created().ok(),
-        })
-    }
-}
+use crate::vault::revision::{Identity, identity};
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Intent {
     root: PathBuf,

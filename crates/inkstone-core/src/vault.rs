@@ -6,6 +6,8 @@ pub mod drafts;
 pub mod export;
 mod file_lock;
 mod history;
+mod revision;
+pub use revision::FileRevision;
 pub mod sync;
 mod trash_metadata;
 pub use history::{HistoryEntry, HistoryNote, Retention};
