@@ -62,7 +62,7 @@ pub(super) struct State {
     scope_input: Entity<InputState>,
     scope: usize,
     mode: RequestMode,
-    sessions: Vec<Session>,
+    sessions: Vec<Arc<Session>>,
     selected: usize,
     root: Option<PathBuf>,
     generation: u64,
@@ -122,7 +122,7 @@ impl State {
             }),
             scope: 0,
             mode: RequestMode::Chat,
-            sessions: vec![Session::default()],
+            sessions: vec![Arc::default()],
             selected: 0,
             root: None,
             generation: 0,
@@ -173,7 +173,7 @@ impl State {
         &self.sessions[self.selected]
     }
     fn session_mut(&mut self) -> &mut Session {
-        &mut self.sessions[self.selected]
+        Arc::make_mut(&mut self.sessions[self.selected])
     }
     fn busy(&self) -> bool {
         self.run.is_some() || self.applying.is_some()
@@ -183,7 +183,8 @@ impl State {
             return;
         }
         if let Some(root) = &self.root {
-            self.writer.queue(&app_dir(), root, self.sessions.clone());
+            self.writer
+                .checkpoint(&app_dir(), root, self.sessions.clone());
         }
         self.last_checkpoint = std::time::Instant::now();
     }
@@ -226,16 +227,13 @@ impl Workspace {
                 self.agent.session_mut().state = RunState::Interrupted;
             }
             self.agent.persist();
-            if let Err(error) = self.agent.writer.flush() {
-                self.agent.error = error.to_string();
-            }
             self.agent.root = root.clone();
             self.agent.generation = self.generation;
             self.agent.selected = 0;
             self.agent.scope = 0;
             match root
                 .as_ref()
-                .map(|root| storage::load_sessions(&app_dir(), root))
+                .map(|root| self.agent.writer.load(&app_dir(), root))
                 .transpose()
             {
                 Ok(sessions) => {
@@ -249,7 +247,7 @@ impl Workspace {
                 }
             }
             if self.agent.sessions.is_empty() {
-                self.agent.sessions.push(Session::default());
+                self.agent.sessions.push(Arc::default());
             }
             cx.notify();
         }
@@ -611,7 +609,7 @@ impl Workspace {
         self.agent.review = None;
         // Reuse an untouched session instead of piling up empty entries.
         if !self.agent.session().messages.is_empty() {
-            self.agent.sessions.push(Session::default());
+            self.agent.sessions.push(Arc::default());
             self.agent.selected = self.agent.sessions.len() - 1;
             self.agent.persist();
         }
@@ -636,7 +634,7 @@ impl Workspace {
         self.agent.review = None;
         self.agent.sessions.remove(self.agent.selected);
         if self.agent.sessions.is_empty() {
-            self.agent.sessions.push(Session::default());
+            self.agent.sessions.push(Arc::default());
         }
         self.agent.selected = self.agent.sessions.len() - 1;
         self.agent.persist();
@@ -727,27 +725,39 @@ impl Workspace {
         let session_id = self.agent.session().id.clone();
         let generation = self.generation;
         let root = vault.root.clone();
-        self.agent.persist();
-        if let Err(error) = self.agent.writer.flush() {
-            self.file_writes.finish(ticket);
-            self.agent.applying = None;
-            self.agent.session_mut().proposals[proposal_index].status = "等待审阅".into();
-            self.agent.error = error.to_string();
-            cx.notify();
-            return;
-        }
+        let checkpoint =
+            self.agent
+                .writer
+                .checkpoint(&app_dir(), &root, self.agent.sessions.clone());
         let task = cx.background_executor().spawn(async move {
-            let report = changes.apply(&vault, || cancel.cancelled());
-            (changes, report)
+            checkpoint
+                .recv()
+                .unwrap_or_else(|_| Err("会话保存已中断".into()))
+                .map(|_| {
+                    let report = changes.apply(&vault, || cancel.cancelled());
+                    (changes, report)
+                })
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (changes, report) = task.await;
+            let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.file_writes.finish(ticket);
                 if this.generation != generation || this.agent.root.as_ref() != Some(&root) {
                     return;
                 }
                 this.agent.applying = None;
+                let (changes, report) = match result {
+                    Ok(result) => result,
+                    Err(error) => {
+                        let session = this.agent.session_mut();
+                        session.state = RunState::AwaitingReview;
+                        session.proposals[proposal_index].status = "等待审阅".into();
+                        this.agent.error = error;
+                        this.agent.persist();
+                        cx.notify();
+                        return;
+                    }
+                };
                 this.flush_document_views(window, cx);
                 for (change, (_, status)) in changes.changes.iter().zip(&report.files) {
                     if !matches!(status, ApplyStatus::Written { .. }) {
@@ -779,6 +789,7 @@ impl Workspace {
                     report.files.len()
                 );
                 if let Some(session) = this.agent.sessions.iter_mut().find(|s| s.id == session_id) {
+                    let session = Arc::make_mut(session);
                     session.state = if written == report.files.len() {
                         RunState::Completed
                     } else {

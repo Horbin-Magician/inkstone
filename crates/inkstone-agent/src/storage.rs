@@ -3,7 +3,12 @@ use crate::{provider::ModelConfig, runtime::RunState, tools::Source};
 use anyhow::{Context, Result, bail};
 use inkstone_core::changes::{ApplyReport, ChangeSet};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io::Write, path::Path};
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{Arc, mpsc},
+};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Settings {
@@ -277,6 +282,32 @@ mod tests {
         assert_eq!(session.messages.len(), 1);
     }
     #[test]
+    fn failed_checkpoint_survives_switch_and_retries_only_its_own_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = Path::new("a");
+        let b = Path::new("b");
+        let writer = SessionWriter::default();
+        let target = sessions_path(dir.path(), a);
+        std::fs::create_dir_all(&target).unwrap();
+        let session = Session {
+            title: "unsaved".into(),
+            ..Default::default()
+        };
+        let ack = writer.checkpoint(dir.path(), a, vec![Arc::new(session)]);
+        assert!(ack.recv().unwrap().is_err());
+        writer
+            .checkpoint(dir.path(), b, vec![Arc::new(Session::default())])
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert!(writer.flush().is_err());
+        std::fs::remove_dir(&target).unwrap();
+        assert_eq!(writer.load(dir.path(), a).unwrap()[0].title, "unsaved");
+        writer.flush().unwrap();
+        assert_eq!(load_sessions(dir.path(), a).unwrap()[0].title, "unsaved");
+        assert_ne!(load_sessions(dir.path(), b).unwrap()[0].title, "unsaved");
+    }
+    #[test]
     fn writer_coalesces_without_losing_other_vaults_and_flushes_on_drop() {
         let dir = tempfile::tempdir().unwrap();
         {
@@ -326,12 +357,18 @@ pub struct SessionWriter {
     thread: Option<std::thread::JoinHandle<()>>,
     pub errors: std::sync::mpsc::Receiver<String>,
 }
+type Snapshot = Vec<Arc<Session>>;
+pub type Checkpoint = mpsc::Receiver<Result<(), String>>;
+struct WriteRequest {
+    snapshot: Snapshot,
+    ack: mpsc::Sender<Result<(), String>>,
+}
 #[derive(Default)]
 struct PendingWrites {
-    snapshots: BTreeMap<std::path::PathBuf, Vec<Session>>,
+    queued: BTreeMap<PathBuf, WriteRequest>,
+    writing: BTreeMap<PathBuf, Snapshot>,
+    failed: BTreeMap<PathBuf, (Snapshot, String)>,
     stopping: bool,
-    writing: bool,
-    error: Option<String>,
 }
 impl Default for SessionWriter {
     fn default() -> Self {
@@ -345,26 +382,30 @@ impl Default for SessionWriter {
             loop {
                 let (lock, signal) = &*worker;
                 let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
-                while state.snapshots.is_empty() && !state.stopping {
+                while state.queued.is_empty() && !state.stopping {
                     state = signal.wait(state).unwrap_or_else(|e| e.into_inner());
                 }
-                if state.snapshots.is_empty() && state.stopping {
+                if state.queued.is_empty() && state.stopping {
                     break;
                 }
-                let snapshots = std::mem::take(&mut state.snapshots);
-                state.writing = true;
-                drop(state);
-                let mut error = None;
-                for (path, sessions) in snapshots {
-                    if let Err(e) = write(&path, &sessions) {
-                        let text = format!("会话保存失败：{e}");
-                        let _ = tx.send(text.clone());
-                        error = Some(text);
-                    }
+                let requests = std::mem::take(&mut state.queued);
+                for (path, request) in &requests {
+                    state.writing.insert(path.clone(), request.snapshot.clone());
                 }
-                let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
-                state.writing = false;
-                state.error = error;
+                drop(state);
+                for (path, request) in requests {
+                    let sessions: Vec<_> = request.snapshot.iter().map(Arc::as_ref).collect();
+                    let result = write(&path, &sessions).map_err(|e| format!("会话保存失败：{e}"));
+                    let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    state.writing.remove(&path);
+                    if let Err(error) = &result {
+                        let _ = tx.send(error.clone());
+                        state.failed.insert(path, (request.snapshot, error.clone()));
+                    } else {
+                        state.failed.remove(&path);
+                    }
+                    let _ = request.ack.send(result);
+                }
                 signal.notify_all();
             }
         });
@@ -377,21 +418,49 @@ impl Default for SessionWriter {
 }
 impl SessionWriter {
     pub fn queue(&self, dir: &Path, vault: &Path, sessions: Vec<Session>) {
+        self.checkpoint(dir, vault, sessions.into_iter().map(Arc::new).collect());
+    }
+    /// The acknowledgement is specific to this version. A superseded request
+    /// disconnects its receiver, so it can never authorize a document write.
+    pub fn checkpoint(&self, dir: &Path, vault: &Path, snapshot: Snapshot) -> Checkpoint {
+        let (ack, receiver) = mpsc::channel();
         let (lock, signal) = &*self.shared;
         lock.lock()
             .unwrap_or_else(|e| e.into_inner())
-            .snapshots
-            .insert(sessions_path(dir, vault), sessions);
-        signal.notify_one();
+            .queued
+            .insert(sessions_path(dir, vault), WriteRequest { snapshot, ack });
+        signal.notify_all();
+        receiver
     }
-    /// Barrier used before starting writes, at vault switches and on shutdown.
+    /// Prefer a newer in-memory version over stale disk state on rapid switches.
+    pub fn load(&self, dir: &Path, vault: &Path) -> Result<Snapshot> {
+        let path = sessions_path(dir, vault);
+        let state = self.shared.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(request) = state.queued.get(&path) {
+            return Ok(request.snapshot.clone());
+        }
+        if let Some(snapshot) = state.writing.get(&path) {
+            return Ok(snapshot.clone());
+        }
+        if let Some((snapshot, _)) = state.failed.get(&path) {
+            let snapshot = snapshot.clone();
+            drop(state);
+            self.checkpoint(dir, vault, snapshot.clone());
+            return Ok(snapshot);
+        }
+        drop(state);
+        Ok(load_sessions(dir, vault)?
+            .into_iter()
+            .map(Arc::new)
+            .collect())
+    }
     pub fn flush(&self) -> Result<()> {
         let (lock, signal) = &*self.shared;
         let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
-        while state.writing || !state.snapshots.is_empty() {
+        while !state.writing.is_empty() || !state.queued.is_empty() {
             state = signal.wait(state).unwrap_or_else(|e| e.into_inner());
         }
-        if let Some(error) = &state.error {
+        if let Some((_, error)) = state.failed.values().next() {
             bail!("{error}");
         }
         Ok(())
