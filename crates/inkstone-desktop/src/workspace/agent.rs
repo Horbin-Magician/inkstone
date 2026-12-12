@@ -14,7 +14,7 @@ use inkstone_agent::{
     AgentEvent, AgentRun, RunState, Scope,
     provider::ModelConfig,
     runtime::{Cancel, RequestMode, RunRequest},
-    storage::{self, Message, Proposal, Session, Settings},
+    storage::{self, Message, Proposal, ProposalStatus, Session, Settings},
     tools::Source,
 };
 use inkstone_core::changes::{ApplyReport, ApplyStatus};
@@ -309,7 +309,7 @@ impl Workspace {
                     self.agent.session_mut().proposals.push(Proposal {
                         previews,
                         changes,
-                        status: "等待审阅".into(),
+                        status: ProposalStatus::Pending,
                         report: None,
                     })
                 }
@@ -667,7 +667,7 @@ impl Workspace {
         let Some(proposal) = self.agent.session().proposals.get(proposal_index).cloned() else {
             return;
         };
-        if proposal.status != "等待审阅" {
+        if proposal.status != ProposalStatus::Pending {
             return;
         }
         let Some(vault) = self.vault.clone() else {
@@ -693,7 +693,7 @@ impl Workspace {
                 editor.update(cx, |state, cx| state.replace_all(&change.after, window, cx));
                 self.document_changed(editor, window, cx);
                 self.agent.session_mut().proposals[proposal_index].status =
-                    "已应用到编辑器，可撤销；遵循原有保存设置".into();
+                    ProposalStatus::InEditor;
                 self.agent.session_mut().state = RunState::Completed;
                 self.agent.persist();
                 cx.notify();
@@ -721,7 +721,7 @@ impl Workspace {
         let cancel = Cancel::default();
         self.agent.applying = Some(cancel.clone());
         self.agent.session_mut().state = RunState::Applying;
-        self.agent.session_mut().proposals[proposal_index].status = "正在应用".into();
+        self.agent.session_mut().proposals[proposal_index].status = ProposalStatus::Applying;
         let session_id = self.agent.session().id.clone();
         let generation = self.generation;
         let root = vault.root.clone();
@@ -751,7 +751,7 @@ impl Workspace {
                     Err(error) => {
                         let session = this.agent.session_mut();
                         session.state = RunState::AwaitingReview;
-                        session.proposals[proposal_index].status = "等待审阅".into();
+                        session.proposals[proposal_index].status = ProposalStatus::Pending;
                         this.agent.error = error;
                         this.agent.persist();
                         cx.notify();
@@ -796,7 +796,7 @@ impl Workspace {
                         RunState::Failed
                     };
                     if let Some(proposal) = session.proposals.get_mut(proposal_index) {
-                        proposal.status = message.clone();
+                        proposal.status = ProposalStatus::Summary(message.clone());
                         proposal.report = Some(report);
                     }
                 }
@@ -1523,7 +1523,7 @@ impl Workspace {
                         )
                     })
                     .child(div().flex_1())
-                    .when(proposal.status == "等待审阅", |row| {
+                    .when(proposal.status == ProposalStatus::Pending, |row| {
                         row.child(
                             Button::new("review-apply")
                                 .primary()
@@ -1547,7 +1547,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Div {
         let busy = self.agent.busy();
-        let pending = proposal.status == "等待审阅";
+        let pending = proposal.status == ProposalStatus::Pending;
         let light = self.ui.prefs.light;
         let (added, removed) = if light {
             (rgb(0x13803c), rgb(0xdc2638))
@@ -1597,7 +1597,7 @@ impl Workspace {
                             )),
                     )
                     .child(pill(
-                        proposal.status.clone(),
+                        String::from(proposal.status.clone()),
                         if pending { colors.accent } else { colors.muted },
                         if pending {
                             colors.selected
@@ -1741,7 +1741,8 @@ impl Workspace {
                             .label("拒绝")
                             .disabled(busy)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.agent.session_mut().proposals[i].status = "已拒绝".into();
+                                this.agent.session_mut().proposals[i].status =
+                                    ProposalStatus::Rejected;
                                 this.agent.persist();
                                 cx.notify();
                             })),
@@ -2290,7 +2291,7 @@ mod tests {
                 }],
                 sources: vec![],
             },
-            status: "等待审阅".into(),
+            status: ProposalStatus::Pending,
             report: None,
         }
     }
@@ -2374,7 +2375,10 @@ mod tests {
                 w.document_changed(editor.clone(), window, cx);
                 w.agent_apply(0, window, cx);
                 assert_eq!(editor.read(cx).value().as_ref(), "user typing");
-                assert_eq!(w.agent.session().proposals[0].status, "等待审阅");
+                assert_eq!(
+                    w.agent.session().proposals[0].status,
+                    ProposalStatus::Pending
+                );
                 w.agent
                     .session_mut()
                     .proposals
@@ -2563,7 +2567,10 @@ mod tests {
         handle
             .update(&mut visual, |w, _, _| {
                 assert_eq!(w.agent.review.as_ref().unwrap().page, 1);
-                assert_eq!(w.agent.session().proposals[0].status, "等待审阅");
+                assert_eq!(
+                    w.agent.session().proposals[0].status,
+                    ProposalStatus::Pending
+                );
             })
             .unwrap();
     }

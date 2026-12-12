@@ -23,12 +23,51 @@ pub struct Message {
     pub role: String,
     pub text: String,
 }
+/// Keep the persisted text compatible with existing vaults. Unknown statuses
+/// (including completed per-file summaries) are never eligible for replay.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum ProposalStatus {
+    Pending,
+    Applying,
+    InEditor,
+    Rejected,
+    Interrupted,
+    Summary(String),
+}
+impl From<String> for ProposalStatus {
+    fn from(value: String) -> Self {
+        match value.as_str() {
+            "等待审阅" => Self::Pending,
+            "正在应用" => Self::Applying,
+            "已应用到编辑器，可撤销；遵循原有保存设置" => Self::InEditor,
+            "已拒绝" => Self::Rejected,
+            "应用中断；请查看文件及版本历史，不可直接重放" => {
+                Self::Interrupted
+            }
+            _ => Self::Summary(value),
+        }
+    }
+}
+impl From<ProposalStatus> for String {
+    fn from(status: ProposalStatus) -> Self {
+        match status {
+            ProposalStatus::Pending => "等待审阅".into(),
+            ProposalStatus::Applying => "正在应用".into(),
+            ProposalStatus::InEditor => "已应用到编辑器，可撤销；遵循原有保存设置".into(),
+            ProposalStatus::Rejected => "已拒绝".into(),
+            ProposalStatus::Interrupted => "应用中断；请查看文件及版本历史，不可直接重放".into(),
+            ProposalStatus::Summary(text) => text,
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Proposal {
     #[serde(default)]
     pub previews: Vec<String>,
     pub changes: ChangeSet,
-    pub status: String,
+    pub status: ProposalStatus,
     pub report: Option<ApplyReport>,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -159,8 +198,8 @@ pub fn load_sessions(dir: &Path, vault: &Path) -> Result<Vec<Session>> {
             session.state = RunState::Interrupted;
         }
         for proposal in &mut session.proposals {
-            if proposal.status == "正在应用" {
-                proposal.status = "应用中断；请查看文件及版本历史，不可直接重放".into();
+            if proposal.status == ProposalStatus::Applying {
+                proposal.status = ProposalStatus::Interrupted;
             }
         }
     }
@@ -329,6 +368,20 @@ mod tests {
             "9"
         );
         assert_eq!(load_sessions(dir.path(), Path::new("b")).unwrap().len(), 1);
+    }
+    #[test]
+    fn proposal_states_round_trip_legacy_and_unknown_values() {
+        for label in [
+            "等待审阅",
+            "正在应用",
+            "已拒绝",
+            "已写入 2/3 篇",
+            "future-state",
+        ] {
+            let status: ProposalStatus = serde_json::from_value(serde_json::json!(label)).unwrap();
+            assert_eq!(status == ProposalStatus::Pending, label == "等待审阅");
+            assert_eq!(serde_json::to_value(status).unwrap(), label);
+        }
     }
     #[test]
     fn sessions_isolated_and_interrupted_without_replay() {
