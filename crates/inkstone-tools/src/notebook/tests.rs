@@ -51,7 +51,7 @@ fn pdf_tools_prefer_parsed_markdown_and_fall_back_to_the_original() {
     let pdf = Path::new("paper.PDF");
     std::fs::write(
         root.join(pdf),
-        include_bytes!("../../inkstone-desktop/tests/fixtures/two-pages.pdf"),
+        include_bytes!("../../../inkstone-desktop/tests/fixtures/two-pages.pdf"),
     )
     .unwrap();
     std::fs::write(root.join("note.md"), "[paper](paper.PDF)").unwrap();

@@ -1,0 +1,24 @@
+[package]
+name = "inkstone-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "inkstone-mcp"
+path = "src/main.rs"
+required-features = ["stdio"]
+
+[features]
+default = ["stdio"]
+stdio = ["dep:rmcp"]
+
+[dependencies]
+inkstone-tools.workspace = true
+tokio = { workspace = true, features = ["io-util", "net"] }
+tempfile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+getrandom = { version = "=0.4.3", features = ["std"] }
+rmcp = { version = "=3.17.0", optional = true, default-features = false, features = ["server", "transport-io"] }

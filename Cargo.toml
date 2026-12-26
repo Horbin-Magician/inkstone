@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/inkstone-core", "crates/inkstone-desktop", "crates/inkstone-tools", "crates/inkstone-pdf"]
+members = ["crates/inkstone-core", "crates/inkstone-desktop", "crates/inkstone-tools", "crates/inkstone-mcp", "crates/inkstone-pdf"]
 exclude = ["vendor/gpui-base", "vendor/gpui-component", "vendor/markdown"]
 
 [workspace.package]
@@ -12,7 +12,8 @@ publish = false
 [workspace.dependencies]
 inkstone-pdf = { path = "crates/inkstone-pdf" }
 pdfium-render = { version = "=0.9.6", default-features = false, features = ["pdfium_8125", "thread_safe"] }
-inkstone-tools = { path = "crates/inkstone-tools" }
+inkstone-tools = { path = "crates/inkstone-tools", default-features = false }
+inkstone-mcp = { path = "crates/inkstone-mcp", default-features = false }
 tokio = { version = "=1.53.1", features = ["rt", "time", "sync", "macros"] }
 semver = "=1.0.28"
 tempfile = "=3.27.0"
