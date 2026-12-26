@@ -21,6 +21,7 @@ pub(super) fn overlay(
 ) -> impl IntoElement {
     live_overlay(editor, move |editor, viewport, window, cx| {
         let inset = inset(rem_size);
+        let divider = markdown_style::colors(light).divider;
         let borders: Vec<_> = lines
             .iter()
             .zip(indents)
@@ -57,7 +58,7 @@ pub(super) fn overlay(
                 .debug_selector(move || format!("live-quote-{offset}"))
                 .w(px(3.))
                 .h(bounds.size.height)
-                .bg(crate::theme::palette(light).border)
+                .bg(divider)
                 .into_any_element();
             border.prepaint_as_root(
                 bounds.origin - point(inset, px(0.)) + point(indent, px(0.)),

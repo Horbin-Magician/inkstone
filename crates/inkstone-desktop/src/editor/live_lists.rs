@@ -8,6 +8,7 @@ pub(super) fn overlay(
 ) -> impl IntoElement {
     live_overlay(editor, move |editor, viewport, window, cx| {
         let revision = editor.read(cx).text_revision();
+        let color = markdown_style::colors(light).body;
         let mut elements = Vec::new();
         for range in &markers {
             let Some(bounds) = editor.read(cx).range_to_bounds(range) else {
@@ -42,12 +43,7 @@ pub(super) fn overlay(
                         state.focus(window, cx);
                     });
                 })
-                .child(
-                    div()
-                        .size(px(font_size * 0.25))
-                        .rounded_full()
-                        .bg(crate::theme::palette(light).foreground),
-                )
+                .child(div().size(px(font_size * 0.25)).rounded_full().bg(color))
                 .into_any_element();
             element.prepaint_as_root(
                 bounds.origin,

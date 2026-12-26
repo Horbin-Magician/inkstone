@@ -466,11 +466,9 @@ impl EditorPane {
                         .get(search_matches.partition_point(|matched| matched.end <= range.start))
                         .is_some_and(|matched| matched.start < range.end);
                 if !active && !search_reveals {
-                    let inset = if unordered { self.font_size * 0.6 } else { 0. };
-                    replacements.push((range.clone(), px(self.font_size + inset)));
+                    replacements.push((range.clone(), px(self.font_size)));
                     self.live_tasks.push(live_tasks::TaskWidget {
                         range,
-                        inset,
                         checked: task.checked,
                         target: inkstone_core::rendering::TaskTarget {
                             rendered_start: task.start,

@@ -7,6 +7,7 @@ pub(super) fn overlay(
 ) -> impl IntoElement {
     live_overlay(editor, move |editor, viewport, window, cx| {
         let text_bounds = editor.read(cx).text_bounds().unwrap_or(viewport);
+        let divider = markdown_style::colors(light).divider;
         let revision = editor.read(cx).text_revision();
         let mut elements = Vec::new();
         for range in &rules {
@@ -20,8 +21,12 @@ pub(super) fn overlay(
                 continue;
             }
             let offset = range.start;
+            // Exclude the trailing glyph safety margin, as block text and tables do.
+            let width = editor
+                .read(cx)
+                .block_wrap_width_at(offset)
+                .unwrap_or(text_bounds.right() - bounds.left());
             let editor = editor.clone();
-            let width = text_bounds.right() - bounds.left();
             let mut element = div()
                 .id(("live-rule", offset))
                 .debug_selector(move || format!("live-rule-{offset}"))
@@ -46,12 +51,7 @@ pub(super) fn overlay(
                         state.focus(window, cx);
                     });
                 })
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(1.))
-                        .bg(crate::theme::palette(light).border),
-                )
+                .child(div().w_full().h(px(1.)).bg(divider))
                 .into_any_element();
             element.prepaint_as_root(
                 bounds.origin,
@@ -89,6 +89,12 @@ mod tests {
         }
         let rule = visual.debug_bounds("live-rule-6").unwrap();
         assert!(rule.size.width > px(100.));
+        handle
+            .update(&mut visual, |pane, _, cx| {
+                let column = pane.editor.read(cx).wrap_width().unwrap();
+                assert!((rule.size.width - column).abs() < px(1.));
+            })
+            .unwrap();
         visual.simulate_click(rule.center(), Modifiers::default());
         visual.update(|w, cx| w.draw(cx).clear(cx));
         assert!(visual.debug_bounds("live-rule-6").is_none());

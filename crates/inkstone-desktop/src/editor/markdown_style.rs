@@ -10,6 +10,8 @@ pub(super) struct Colors {
     pub heading: Hsla,
     pub muted: Hsla,
     pub link: Hsla,
+    pub divider: Hsla,
+    surface: Hsla,
     pub inline_code: HighlightStyle,
 }
 
@@ -20,11 +22,22 @@ pub(super) fn colors(light: bool) -> Colors {
         heading: ink(0x171b21, 0xf3f5f8),
         muted: ink(0x596574, 0xa9b4c0),
         link: ink(0x1663b9, 0x79b5ff),
+        divider: ink(0xdce2e9, 0x343c46),
+        surface: ink(0xf4f6f9, 0x1a1e24),
         inline_code: HighlightStyle {
             color: Some(ink(0x304f70, 0xc0dcfa)),
             background_color: Some(ink(0xecf1f7, 0x202a36)),
             ..Default::default()
         },
+    }
+}
+
+impl Colors {
+    pub fn task_checkbox(self, font_size: f32) -> StyleRefinement {
+        StyleRefinement::default()
+            .size(px(font_size))
+            .rounded(px(font_size * 0.25))
+            .border_color(self.muted)
     }
 }
 
@@ -68,6 +81,12 @@ impl Heading {
 pub(super) fn text_view(font_size: f32, line_spacing: f32, light: bool, cx: &App) -> TextViewStyle {
     let ink = colors(light);
     let palette = crate::theme::palette(light);
+    let mut table = StyleRefinement::default()
+        .bg(palette.background)
+        .border_0()
+        .border_b_1();
+    // Let wide tables scroll when even their wrapped columns cannot fit the pane.
+    table.overflow.x = Some(Overflow::Scroll);
     TextViewStyle::from_theme(&gpui_base::Theme::global(cx))
         .with_dark(!light)
         .with_foreground(ink.body)
@@ -90,19 +109,23 @@ pub(super) fn text_view(font_size: f32, line_spacing: f32, light: bool, cx: &App
                 .pt(px(font_size * above))
                 .pb(px(font_size * below))
         })
-        .with_code_background(palette.surface.into())
+        .with_code_background(ink.surface)
         .with_code_block(code_blocks::style(font_size))
-        .with_border(palette.border.into())
-        .with_task_checkbox(
+        .with_border(ink.divider)
+        .with_task_checkbox(ink.task_checkbox(font_size))
+        .with_table(table)
+        .with_table_cell(
             StyleRefinement::default()
-                .rounded_full()
-                .border_color(ink.muted),
+                .text_size(px(font_size))
+                .px(px(8.))
+                .py(px(font_size * 0.375))
+                .border_r_0(),
         )
-        .with_table_cell(StyleRefinement::default().text_size(px(font_size)))
         .with_table_head(
             StyleRefinement::default()
-                .bg(palette.background)
-                .text_color(ink.heading),
+                .bg(ink.surface)
+                .text_color(ink.heading)
+                .font_weight(FontWeight::SEMIBOLD),
         )
 }
 

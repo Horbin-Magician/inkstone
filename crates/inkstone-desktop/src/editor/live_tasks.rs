@@ -1,11 +1,11 @@
 use super::*;
+use gpui_base::StyledExt as _;
 
 #[derive(Clone)]
 pub(super) struct TaskWidget {
     pub range: std::ops::Range<usize>,
     pub target: inkstone_core::rendering::TaskTarget,
     pub checked: bool,
-    pub inset: f32,
 }
 
 pub(super) fn overlay(
@@ -17,6 +17,8 @@ pub(super) fn overlay(
 ) -> impl IntoElement {
     live_overlay(editor, move |editor, viewport, window, cx| {
         let mut elements = Vec::new();
+        let ink = markdown_style::colors(light);
+        let checkbox = ink.task_checkbox(font_size);
         for task in &tasks {
             let Some(bounds) = editor.read(cx).range_to_bounds(&task.range) else {
                 continue;
@@ -39,16 +41,10 @@ pub(super) fn overlay(
                 .trim()
                 .to_owned();
             let indicator = div()
-                .size(px(font_size))
                 .border_1()
-                .rounded_full()
-                .border_color(if checked {
-                    crate::theme::palette(light).accent
-                } else {
-                    crate::theme::palette(light).muted
-                })
+                .refine_style(&checkbox)
                 .when(checked, |view| {
-                    view.bg(crate::theme::palette(light).accent).child(
+                    view.bg(ink.link).border_color(ink.link).child(
                         svg()
                             .path("icons/check.svg")
                             .size(px(font_size - 2.))
@@ -75,7 +71,7 @@ pub(super) fn overlay(
                 .child(indicator)
                 .into_any_element();
             let origin = point(
-                bounds.left() + px(task.inset),
+                bounds.left(),
                 bounds.top() + (bounds.size.height - px(font_size)) / 2.,
             );
             element.prepaint_as_root(
@@ -225,12 +221,7 @@ mod tests {
                         let bounds = state
                             .range_to_bounds(&task.range)
                             .filter(|b| viewport.intersects(b))
-                            .map(|b| {
-                                point(
-                                    b.left() + px(task.inset),
-                                    b.center().y - px(p.font_size / 2.),
-                                )
-                            });
+                            .map(|b| point(b.left(), b.center().y - px(p.font_size / 2.)));
                         expected.push((format!("live-task-{}", task.target.marker.start), bounds));
                     }
                     for (kind, ranges) in [("rule", &p.live_rules), ("quote", &p.live_quotes)] {

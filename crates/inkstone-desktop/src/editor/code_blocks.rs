@@ -2,26 +2,30 @@
 use gpui::{prelude::*, *};
 use gpui_base::text::CodeBlock;
 use gpui_component::{
-    Sizable,
+    Icon, Sizable,
     button::{Button, ButtonVariants},
 };
 
 pub(super) fn style(font_size: f32) -> StyleRefinement {
     StyleRefinement::default()
         .text_size(px(font_size * 0.875))
-        .pt(px(40.))
+        .rounded(px(8.))
+        .px(px(font_size.clamp(12., 20.)))
+        .pt(px(34.))
+        .pb(px(font_size * 0.875))
 }
 
 pub(super) fn actions(block: &CodeBlock, _: &mut Window, cx: &mut App) -> Div {
     let code = block.code();
     let light = !gpui_component::Theme::global(cx).is_dark();
+    let muted = super::markdown_style::colors(light).muted;
     div()
         .flex()
         .items_center()
-        .gap_2()
+        .gap_1()
         .font_family(gpui_component::Theme::global(cx).font_family.clone())
         .text_size(px(crate::theme::MIN_UI_FONT_SIZE))
-        .text_color(crate::theme::palette(light).muted)
+        .text_color(muted)
         .child(
             div()
                 .max_w(px(120.))
@@ -37,7 +41,8 @@ pub(super) fn actions(block: &CodeBlock, _: &mut Window, cx: &mut App) -> Div {
                     Button::new("copy-code")
                         .small()
                         .ghost()
-                        .label("复制")
+                        .icon(Icon::empty().path("icons/copy.svg").text_color(muted))
+                        .accessibility_label("复制代码")
                         .tooltip("复制代码")
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();
