@@ -641,7 +641,7 @@ fn parse_node(
                 Some(BlockNode::ListItem {
                     children,
                     spread: false,
-                    checked: None,
+                    task: None,
                     span: None,
                 })
             }

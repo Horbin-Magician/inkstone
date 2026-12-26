@@ -483,8 +483,12 @@ impl EditorPane {
                     let end = text[start..]
                         .find(['\r', '\n'])
                         .map_or(text.len(), |offset| start + offset);
+                    let label = text[start..end].trim_start_matches([' ', '\t']);
+                    if label.is_empty() {
+                        continue;
+                    }
                     decorations.push(TextDecoration::new(
-                        start..end,
+                        end - label.len()..end,
                         HighlightStyle {
                             color: Some(ink.muted),
                             strikethrough: Some(StrikethroughStyle {

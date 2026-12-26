@@ -27,6 +27,7 @@ pub struct TextViewStyle {
     table_head: StyleRefinement,
     table_cell: StyleRefinement,
     task_checkbox: StyleRefinement,
+    completed_task: Arc<StyleRefinement>,
     inline_code: HighlightStyle,
     is_dark: bool,
 }
@@ -48,6 +49,7 @@ impl PartialEq for TextViewStyle {
             && self.table_head == other.table_head
             && self.table_cell == other.table_cell
             && self.task_checkbox == other.task_checkbox
+            && self.completed_task == other.completed_task
             && self.inline_code == other.inline_code
             && self.is_dark == other.is_dark
     }
@@ -90,6 +92,7 @@ impl TextViewStyle {
             table_head: StyleRefinement::default(),
             table_cell: StyleRefinement::default(),
             task_checkbox: StyleRefinement::default(),
+            completed_task: Arc::default(),
             inline_code: HighlightStyle {
                 background_color: Some(colors.accent),
                 ..Default::default()
@@ -228,6 +231,16 @@ impl TextViewStyle {
         &self.task_checkbox
     }
 
+    /// Styles a completed task label without affecting its checkbox or nested list.
+    pub fn with_completed_task(mut self, style: StyleRefinement) -> Self {
+        self.completed_task = Arc::new(style);
+        self
+    }
+
+    pub fn completed_task(&self) -> &StyleRefinement {
+        &self.completed_task
+    }
+
     /// Sets whether content-specific assets should use their dark variant.
     pub fn with_dark(mut self, is_dark: bool) -> Self {
         self.is_dark = is_dark;
@@ -345,6 +358,11 @@ mod tests {
         table.text.white_space = Some(gpui::WhiteSpace::Nowrap);
         assert!(base != base.clone().with_table_cell(table));
 
+        assert!(
+            base != base
+                .clone()
+                .with_completed_task(StyleRefinement::default().line_through())
+        );
         assert!(base != base.clone().with_dark(true));
     }
 

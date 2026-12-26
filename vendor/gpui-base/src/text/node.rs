@@ -64,6 +64,24 @@ pub(crate) struct FootnoteInfo {
     pub(crate) references: Vec<usize>,
 }
 
+/// Custom markers are checked for toggling but do not imply completion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TaskState {
+    Open,
+    Completed,
+    Custom,
+}
+
+impl TaskState {
+    fn checked(self) -> bool {
+        self != Self::Open
+    }
+
+    fn markdown_prefix(self) -> &'static str {
+        if self.checked() { "[x] " } else { "[ ] " }
+    }
+}
+
 /// The block-level nodes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum BlockNode {
@@ -94,8 +112,7 @@ pub(crate) enum BlockNode {
     ListItem {
         children: Vec<BlockNode>,
         spread: bool,
-        /// Whether the list item is checked, if None, it's not a checkbox
-        checked: Option<bool>,
+        task: Option<TaskState>,
         span: Option<Span>,
     },
     CodeBlock(CodeBlock),
@@ -1019,7 +1036,7 @@ fn list_selected_source(
     for child in children {
         let BlockNode::ListItem {
             children: item_children,
-            checked,
+            task,
             ..
         } = child
         else {
@@ -1031,11 +1048,7 @@ fn list_selected_source(
         } else {
             "- ".to_string()
         };
-        let checkbox = match checked {
-            Some(true) => "[x] ",
-            Some(false) => "[ ] ",
-            None => "",
-        };
+        let checkbox = task.map_or("", TaskState::markdown_prefix);
         let child_indent = format!("{}{}", indent, " ".repeat(marker.len()));
 
         // Split the item into its own content and any nested lists, so the
@@ -2846,14 +2859,8 @@ impl BlockNode {
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
-            BlockNode::ListItem {
-                children, checked, ..
-            } => {
-                let checkbox = if let Some(checked) = checked {
-                    if *checked { "[x] " } else { "[ ] " }
-                } else {
-                    ""
-                };
+            BlockNode::ListItem { children, task, .. } => {
+                let checkbox = task.map_or("", TaskState::markdown_prefix);
                 format!(
                     "{}{}",
                     checkbox,
@@ -2905,7 +2912,7 @@ impl BlockNode {
         content: AnyElement,
         ix: usize,
         options: NodeRenderOptions,
-        checked: Option<bool>,
+        task: Option<TaskState>,
         node_cx: &NodeContext,
         line_height: Pixels,
         source_start: Option<usize>,
@@ -2918,7 +2925,7 @@ impl BlockNode {
             .relative()
             .items_start()
             .content_start()
-            .when(!options.todo && checked.is_none(), |this| {
+            .when(!options.todo && task.is_none(), |this| {
                 this.child(list_item_prefix(
                     ix,
                     options.list_start,
@@ -2926,12 +2933,15 @@ impl BlockNode {
                     options.depth,
                 ))
             })
-            .when_some(checked, |this, checked| {
-                // Todo list checkbox
+            .when_some(task, |this, task| {
+                let checked = task.checked();
                 let interactive = handler.is_some() && source_start.is_some();
-                let check_svg = if interactive {
-                    CHECK_SVG_LIGHT
-                } else if style.is_dark() {
+                let fill = if interactive {
+                    style.link()
+                } else {
+                    style.foreground()
+                };
+                let check_svg = if fill.l > 0.6 {
                     CHECK_SVG_DARK
                 } else {
                     CHECK_SVG_LIGHT
@@ -2966,28 +2976,27 @@ impl BlockNode {
                                 .border_color(style.foreground())
                                 .refine_style(style.task_checkbox())
                                 .when(checked, |this| {
-                                    this.bg(if interactive {
-                                        style.link()
-                                    } else {
-                                        style.foreground()
-                                    })
-                                    .border_color(if interactive {
-                                        style.link()
-                                    } else {
-                                        style.foreground()
-                                    })
-                                    .child(
+                                    this.bg(fill).border_color(fill).child(
                                         img(Arc::new(Image::from_bytes(
                                             ImageFormat::Svg,
                                             check_svg.to_vec(),
                                         )))
-                                        .size(rems(0.625)),
+                                        .size_full(),
                                     )
                                 }),
                         ),
                 )
             })
-            .child(div().flex_1().min_w_0().overflow_hidden().child(content))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .when(task == Some(TaskState::Completed), |label| {
+                        label.refine_style(style.completed_task())
+                    })
+                    .child(content),
+            )
     }
 
     fn render_list_item(
@@ -3002,7 +3011,7 @@ impl BlockNode {
             BlockNode::ListItem {
                 children,
                 spread,
-                checked,
+                task,
                 span,
                 ..
             } => div()
@@ -3021,7 +3030,7 @@ impl BlockNode {
                                 let text = child.render_block(
                                     NodeRenderOptions {
                                         depth: options.depth + 1,
-                                        todo: checked.is_some(),
+                                        todo: task.is_some(),
                                         is_last: true,
                                         ..options
                                     },
@@ -3052,7 +3061,7 @@ impl BlockNode {
                                     text,
                                     ix,
                                     options,
-                                    *checked,
+                                    *task,
                                     node_cx,
                                     window.line_height(),
                                     span.map(|s| s.start),
@@ -3062,7 +3071,7 @@ impl BlockNode {
                                 items.push(div().ml(rems(1.)).child(child.render_block(
                                     NodeRenderOptions {
                                         depth: options.depth + 1,
-                                        todo: checked.is_some(),
+                                        todo: task.is_some(),
                                         is_last: true,
                                         ..options
                                     },
@@ -3081,7 +3090,7 @@ impl BlockNode {
                                 let block = child.render_block(
                                     NodeRenderOptions {
                                         depth: options.depth + 1,
-                                        todo: checked.is_some(),
+                                        todo: task.is_some(),
                                         is_last: true,
                                         ..options
                                     },
@@ -3095,7 +3104,7 @@ impl BlockNode {
                                         block,
                                         ix,
                                         options,
-                                        *checked,
+                                        *task,
                                         node_cx,
                                         window.line_height(),
                                         span.map(|s| s.start),
@@ -4219,13 +4228,13 @@ mod tests {
                 BlockNode::ListItem {
                     children: vec![BlockNode::Paragraph(selected_paragraph("one"))],
                     spread: false,
-                    checked: None,
+                    task: None,
                     span: None,
                 },
                 BlockNode::ListItem {
                     children: vec![BlockNode::Paragraph(selected_paragraph("two"))],
                     spread: false,
-                    checked: None,
+                    task: None,
                     span: None,
                 },
             ],
@@ -4246,13 +4255,13 @@ mod tests {
                 BlockNode::ListItem {
                     children: vec![BlockNode::Paragraph(selected_paragraph("three"))],
                     spread: false,
-                    checked: None,
+                    task: None,
                     span: None,
                 },
                 BlockNode::ListItem {
                     children: vec![BlockNode::Paragraph(selected_paragraph("four"))],
                     spread: false,
-                    checked: None,
+                    task: None,
                     span: None,
                 },
             ],
@@ -4274,13 +4283,13 @@ mod tests {
                 BlockNode::ListItem {
                     children: vec![BlockNode::Paragraph(selected_paragraph("nested"))],
                     spread: false,
-                    checked: None,
+                    task: None,
                     span: None,
                 },
                 BlockNode::ListItem {
                     children: vec![BlockNode::Paragraph(selected_paragraph("again"))],
                     spread: false,
-                    checked: None,
+                    task: None,
                     span: None,
                 },
             ],
@@ -4293,13 +4302,13 @@ mod tests {
                 BlockNode::ListItem {
                     children: vec![BlockNode::Paragraph(selected_paragraph("three")), nested],
                     spread: false,
-                    checked: None,
+                    task: None,
                     span: None,
                 },
                 BlockNode::ListItem {
                     children: vec![BlockNode::Paragraph(selected_paragraph("four"))],
                     spread: false,
-                    checked: None,
+                    task: None,
                     span: None,
                 },
             ],
@@ -4320,13 +4329,13 @@ mod tests {
                         BlockNode::Paragraph(selected_paragraph("continuation")),
                     ],
                     spread: true,
-                    checked: None,
+                    task: None,
                     span: None,
                 },
                 BlockNode::ListItem {
                     children: vec![BlockNode::Paragraph(selected_paragraph("four"))],
                     spread: false,
-                    checked: None,
+                    task: None,
                     span: None,
                 },
             ],
@@ -4349,7 +4358,7 @@ mod tests {
             children: vec![BlockNode::ListItem {
                 children: vec![BlockNode::Paragraph(selected_paragraph("nested"))],
                 spread: false,
-                checked: None,
+                task: None,
                 span: None,
             }],
         };
@@ -4361,13 +4370,13 @@ mod tests {
                 BlockNode::ListItem {
                     children: vec![BlockNode::Paragraph(selected_paragraph("one")), nested],
                     spread: false,
-                    checked: None,
+                    task: None,
                     span: None,
                 },
                 BlockNode::ListItem {
                     children: vec![BlockNode::Paragraph(selected_paragraph("two"))],
                     spread: false,
-                    checked: None,
+                    task: None,
                     span: None,
                 },
             ],
@@ -4388,13 +4397,13 @@ mod tests {
                 BlockNode::ListItem {
                     children: vec![BlockNode::Paragraph(selected_paragraph("done"))],
                     spread: false,
-                    checked: Some(true),
+                    task: Some(TaskState::Completed),
                     span: None,
                 },
                 BlockNode::ListItem {
                     children: vec![BlockNode::Paragraph(selected_paragraph("todo"))],
                     spread: false,
-                    checked: Some(false),
+                    task: Some(TaskState::Open),
                     span: None,
                 },
             ],
@@ -4858,13 +4867,13 @@ mod tests {
                         BlockNode::ListItem {
                             children: vec![BlockNode::Paragraph(selected_paragraph("one"))],
                             spread: false,
-                            checked: None,
+                            task: None,
                             span: None,
                         },
                         BlockNode::ListItem {
                             children: vec![BlockNode::Paragraph(selected_paragraph("two"))],
                             spread: false,
-                            checked: None,
+                            task: None,
                             span: None,
                         },
                     ],

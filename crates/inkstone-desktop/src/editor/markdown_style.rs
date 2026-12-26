@@ -113,6 +113,11 @@ pub(super) fn text_view(font_size: f32, line_spacing: f32, light: bool, cx: &App
         .with_code_block(code_blocks::style(font_size))
         .with_border(ink.divider)
         .with_task_checkbox(ink.task_checkbox(font_size))
+        .with_completed_task(
+            StyleRefinement::default()
+                .text_color(ink.muted)
+                .line_through(),
+        )
         .with_table(table)
         .with_table_cell(
             StyleRefinement::default()

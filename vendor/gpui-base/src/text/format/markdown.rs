@@ -12,7 +12,7 @@ use crate::text::{
     markdown_ext::MarkdownParseContext,
     node::{
         self, BlockNode, CodeBlock, ImageNode, InlineNode, LinkMark, NodeContext, Paragraph,
-        SourceSegment, Span, Table, TableRow, TextMark,
+        SourceSegment, Span, Table, TableRow, TaskState, TextMark,
     },
 };
 
@@ -1317,7 +1317,7 @@ fn new_span(pos: Option<markdown::unist::Position>, cx: &NodeContext) -> Option<
     })
 }
 
-fn promote_custom_task(source: &str, item: &mut mdast::ListItem) -> Option<()> {
+fn promote_custom_task(source: &str, item: &mut mdast::ListItem) -> Option<TaskState> {
     static PREFIX: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(
             r"^[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+\[(?P<state>[^\r\n])\](?:[ \t]+|$)",
@@ -1328,7 +1328,11 @@ fn promote_custom_task(source: &str, item: &mut mdast::ListItem) -> Option<()> {
     let raw = source.get(position.start.offset..position.end.offset)?;
     let captures = PREFIX.captures(raw.lines().next()?)?;
     let content_start = position.start.offset + captures.get(0)?.end();
-    let checked = captures.name("state")?.as_str() != " ";
+    let state = match captures.name("state")?.as_str() {
+        " " => TaskState::Open,
+        "x" | "X" => TaskState::Completed,
+        _ => TaskState::Custom,
+    };
     let Node::Paragraph(paragraph) = item.children.first_mut()? else {
         return None;
     };
@@ -1361,8 +1365,7 @@ fn promote_custom_task(source: &str, item: &mut mdast::ListItem) -> Option<()> {
         p.start.column += source.get(p.start.offset..content_start)?.chars().count();
         p.start.offset = content_start;
     }
-    item.checked = Some(checked);
-    Some(())
+    Some(state)
 }
 
 fn ast_to_node(source: &str, value: mdast::Node, cx: &mut NodeContext) -> BlockNode {
@@ -1502,9 +1505,14 @@ fn ast_to_node(source: &str, value: mdast::Node, cx: &mut NodeContext) -> BlockN
             }
         }
         Node::ListItem(mut val) => {
-            if cx.markdown_extensions.custom_task_markers && val.checked.is_none() {
-                let _ = promote_custom_task(source, &mut val);
-            }
+            let task = match val.checked {
+                Some(true) => Some(TaskState::Completed),
+                Some(false) => Some(TaskState::Open),
+                None if cx.markdown_extensions.custom_task_markers => {
+                    promote_custom_task(source, &mut val)
+                }
+                None => None,
+            };
             let children = val
                 .children
                 .into_iter()
@@ -1513,7 +1521,7 @@ fn ast_to_node(source: &str, value: mdast::Node, cx: &mut NodeContext) -> BlockN
             BlockNode::ListItem {
                 children,
                 spread: val.spread,
-                checked: val.checked,
+                task,
                 span: new_span(val.position, cx),
             }
         }
@@ -1699,6 +1707,38 @@ mod tests {
     use gpui::ParentElement;
 
     use crate::text::{MarkdownExtensions, MarkdownNode, MarkdownPlugin};
+
+    #[test]
+    fn custom_task_markers_do_not_imply_completion() {
+        let mut cx = NodeContext {
+            markdown_extensions: Arc::new(MarkdownExtensions::default().custom_task_markers(true)),
+            ..Default::default()
+        };
+        let document = parse(
+            "- [ ] open\n- [X] ready\n- [!] review\n- [中] working",
+            &mut cx,
+        )
+        .unwrap();
+        let BlockNode::List { children, .. } = &document.blocks[0] else {
+            panic!("expected task list");
+        };
+        let states = children
+            .iter()
+            .map(|item| match item {
+                BlockNode::ListItem { task, .. } => task.unwrap(),
+                _ => panic!("expected list item"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            states,
+            [
+                TaskState::Open,
+                TaskState::Completed,
+                TaskState::Custom,
+                TaskState::Custom
+            ]
+        );
+    }
 
     fn first_paragraph(block: &BlockNode) -> Option<&Paragraph> {
         match block {

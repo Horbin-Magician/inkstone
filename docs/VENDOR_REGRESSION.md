@@ -39,6 +39,8 @@ Base 的 `TextViewStyle::with_mark_background` 设置未指定颜色的 `<mark>`
 
 表格的换行和横向滚动布局都在块级渲染时应用段间距。末尾表格不再自带一行留白，实时预览的表后间距由源文档空行决定。桌面测试 `table_gap_belongs_to_the_document_and_not_the_live_widget` 对比相同表格在正文、文末和实时预览中的实际高度。
 
+Base 的 `TextViewStyle::with_completed_task` 只修饰已完成任务的标签，子列表和复选框保持独立。勾号随复选框缩放并根据填充色选择深浅。用例 `custom_task_markers_do_not_imply_completion` 验证只有 `[x]` 和 `[X]` 使用完成样式，自定义标记保留原有的勾选与切换行为。
+
 2026-10-19 禁用子菜单：活动子菜单查询及子菜单绘制检查 disabled，防止已选中条目禁用后仍通过方向键进入；回归同时验证重新启用后的首个可操作项定位。
 
 2026-10-19 菜单方向键导航：首次选择、上下循环及子菜单入口跳过禁用项/标题/分隔线，无可操作条目时保持无选择，避免空菜单伪造索引 0。
