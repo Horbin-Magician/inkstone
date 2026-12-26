@@ -6,7 +6,7 @@
 
 ## MCP 客户端审阅
 
-运行 `cargo test --locked -p inkstone-mcp --all-targets` 验证工具发现、客户端确认及拒绝、不支持表单时禁止写入与断连不重发。运行 `cargo test --locked -p inkstone-desktop workspace::sharing::` 验证自动整库共享、自动连接、选区替换、过期原文拒绝、撤销、逐篇写入结果与断连。使用临时笔记库联调时，在客户端启用写入审批，先拒绝一次并核对原文，再允许一次并核对回执。下方旧流程仅供追溯。
+运行 `cargo test --locked -p inkstone-mcp --all-targets` 验证工具发现、客户端确认及拒绝、无表单支持时直接转发写入和导航、已声明支持但表单出错时阻止操作与断连不重发。运行 `cargo test --locked -p inkstone-desktop workspace::sharing::` 验证自动整库共享、自动连接、选区替换、过期原文拒绝、撤销、逐篇写入结果与断连。使用临时笔记库联调时，在客户端启用写入审批，先拒绝一次并核对原文，再允许一次并核对回执。下方旧流程仅供追溯。
 
 ## 旧版本机 MCP 与修改审阅（2026-12-26）
 
