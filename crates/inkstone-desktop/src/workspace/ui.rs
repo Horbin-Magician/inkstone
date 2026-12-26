@@ -2630,21 +2630,6 @@ impl Render for Workspace {
                             )
                         })
                         .child(div().flex_shrink_0().px_1().child(count))
-                        .when_some(self.sharing.status_label(), |bar, label| {
-                            bar.child(
-                                Button::new("status-sharing")
-                                    .debug_selector(|| "status-sharing".into())
-                                    .ghost()
-                                    .compact()
-                                    .label(label)
-                                    .icon(icon("plug").size(px(15.)))
-                                    .text_color(colors.accent)
-                                    .tooltip("管理 MCP 连接和共享范围")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_mcp_settings(window, cx)
-                                    })),
-                            )
-                        })
                         .when(self.settings_save.error().is_some(), |bar| {
                             bar.child(
                                 Button::new("retry-workspace-save")
@@ -2688,6 +2673,23 @@ impl Render for Workspace {
                             )
                         })
                         .child(div().flex_1().min_w_0())
+                        .when_some(self.sharing.status_label(), |bar, label| {
+                            bar.child(
+                                Button::new("status-sharing")
+                                    .debug_selector(|| "status-sharing".into())
+                                    .ghost()
+                                    .compact()
+                                    .w(px(26.))
+                                    .h(px(26.))
+                                    .accessibility_label(label)
+                                    .icon(icon("plug").size(px(15.)))
+                                    .text_color(colors.accent)
+                                    .tooltip(format!("{label} · 管理 MCP 连接和共享范围"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_mcp_settings(window, cx)
+                                    })),
+                            )
+                        })
                         .child({
                             let spinning = self.ui.cloud_sync.is_busy();
                             let detail = self.status_corner_detail();

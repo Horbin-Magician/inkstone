@@ -229,6 +229,10 @@ fn local_client_connects_automatically_and_applies_only_to_the_granted_selection
             assert_eq!(editor.read(cx).value().as_ref(), original);
         })
         .unwrap();
+    let bar = visual.debug_bounds("workspace-status-bar").unwrap();
+    let sharing = visual.debug_bounds("status-sharing").unwrap();
+    assert!(sharing.origin.x > bar.center().x);
+    assert_eq!(sharing.size.width, px(26.));
     click(&mut visual, "status-sharing");
     click(&mut visual, "mcp-stop");
     let closed = client
