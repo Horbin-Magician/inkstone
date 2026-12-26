@@ -2074,6 +2074,47 @@ mod tests {
     }
 
     #[gpui::test]
+    fn table_gap_belongs_to_the_document_and_not_the_live_widget(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let table = "| 项目 | 值 |\n| --- | --- |\n| 水温 | 12 |";
+        let source = format!("记录\n\n{table}\n\n{table}");
+        let first = source.find(table).unwrap();
+        let last = source.rfind(table).unwrap();
+        let handle = cx.add_window(|w, cx| EditorPane::new(&source, w, cx));
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.simulate_resize(size(px(600.), px(640.)));
+        let [live, reading] = [false, true].map(|reading| {
+            handle
+                .update(&mut visual, |pane, _, cx| {
+                    pane.reading = reading;
+                    pane.font_size = 20.;
+                    cx.notify();
+                })
+                .unwrap();
+            for _ in 0..6 {
+                visual.run_until_parked();
+                visual.update(|w, cx| w.draw(cx).clear(cx));
+            }
+            handle
+                .update(&mut visual, |pane, _, cx| {
+                    [first, last].map(|offset| {
+                        if reading {
+                            pane.preview.read(cx).bounds_for_source_offset(offset)
+                        } else {
+                            pane.editor.read(cx).display_object_bounds(offset as u64)
+                        }
+                        .expect("visible table")
+                        .size
+                        .height
+                    })
+                })
+                .unwrap()
+        });
+        assert_eq!(reading[0] - reading[1], px(20.));
+        assert_eq!(live, [reading[1]; 2]);
+    }
+
+    #[gpui::test]
     fn full_width_table_leaves_one_blank_line_before_quote(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         for ending in ["\n", "\r\n"] {

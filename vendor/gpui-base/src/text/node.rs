@@ -3286,7 +3286,6 @@ impl BlockNode {
         }
 
         div()
-            .pb(rems(1.))
             .w_full()
             .child(
                 // Scroll viewport owns the visible frame, including any
@@ -3397,7 +3396,6 @@ impl BlockNode {
         }
 
         div()
-            .pb(rems(1.))
             .w_full()
             .child(
                 div()
@@ -3733,9 +3731,10 @@ impl BlockNode {
 
                 div().pb(mb).child(inner).into_any_element()
             }
-            BlockNode::Table { .. } => {
-                Self::render_table(self, &options, node_cx, window, cx).into_any_element()
-            }
+            BlockNode::Table { .. } => gapped(
+                Self::render_table(self, &options, node_cx, window, cx).into_any_element(),
+                mb,
+            ),
             BlockNode::HorizontalRule { .. } => gapped(
                 div()
                     .bg(node_cx.style.border())
