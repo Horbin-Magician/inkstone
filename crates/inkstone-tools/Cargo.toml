@@ -10,6 +10,7 @@ inkstone-core.workspace = true
 lopdf = { version = "=0.47.0", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
+schemars = "=1.2.2"
 sha2.workspace = true
 anyhow.workspace = true
 

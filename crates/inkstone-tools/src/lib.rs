@@ -1,9 +1,17 @@
 //! Scoped notebook snapshots and edit proposals. Only the workspace may apply edits.
-use anyhow::{Context, Result, bail};
+mod proposals;
+mod request;
+pub use request::{Call, Definition};
+use request::{Edit, Replacement};
+
+#[cfg(test)]
+mod tests;
+
+use anyhow::{Context, Result, bail, ensure};
 use inkstone_core::{
     changes::{Change, ChangeSet},
     index::Index,
-    properties::parsed_markdown,
+    properties::{self, parsed_markdown},
     vault::{Vault, is_markdown, is_pdf},
 };
 use serde::{Deserialize, Serialize};
@@ -14,6 +22,10 @@ use std::{
     io::{ErrorKind, Read},
     ops::Range,
     path::{Component, Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -28,21 +40,21 @@ pub struct Source {
     pub path: PathBuf,
     pub hash: String,
     pub range: Range<usize>,
-    pub unsaved: bool,
+    pub from_editor: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub parsed_pdf: bool,
 }
 pub fn hash(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
-fn relative(path: &Path) -> bool {
+pub fn relative(path: &Path) -> bool {
     !path.as_os_str().is_empty()
         && path.components().all(|part| {
             let Component::Normal(name) = part else {
                 return false;
             };
             let name = name.to_string_lossy();
-            !name.starts_with('.') && !name.contains(['\\', ':'])
+            !name.starts_with('.') && !name.contains(['\\', ':', '\0'])
         })
 }
 fn is_excluded(path: &Path, excluded: &[PathBuf]) -> bool {
@@ -58,9 +70,7 @@ impl Scope {
             && !is_excluded(path, excluded)
             && match self {
                 Self::Notes(paths) => paths.iter().any(|p| p == path),
-                Self::Folder(folder) => {
-                    (folder.as_os_str().is_empty() || relative(folder)) && path.starts_with(folder)
-                }
+                Self::Folder(folder) => relative(folder) && path.starts_with(folder),
                 Self::Vault => true,
             }
     }
@@ -68,7 +78,13 @@ impl Scope {
 const MAX_NOTE_BYTES: usize = 4 * 1024 * 1024;
 
 fn read_indexable_note(vault: &Vault, path: &Path) -> Result<Option<String>> {
-    let file = match std::fs::File::open(vault.path(path)?) {
+    let path = match vault.file_path(path) {
+        Err(inkstone_core::vault::VaultError::Io(e)) if e.kind() == ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        result => result?,
+    };
+    let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
@@ -89,7 +105,7 @@ fn read_indexable_note(vault: &Vault, path: &Path) -> Result<Option<String>> {
     })?))
 }
 
-fn read_pdf_text(path: &Path) -> Result<String> {
+fn read_pdf_text(path: &Path, cancel: &AtomicBool) -> Result<String> {
     let document = lopdf::Document::load(path).context("无法读取 PDF")?;
     let mut headings = BTreeMap::<usize, Vec<_>>::new();
     if let Ok(outline) = document.get_toc() {
@@ -99,6 +115,7 @@ fn read_pdf_text(path: &Path) -> Result<String> {
     }
     let mut text = String::new();
     for page in document.get_pages().keys() {
+        ensure!(!cancel.load(Ordering::Relaxed), "共享已停止");
         if let Some(entries) = headings.get(&(*page as usize)) {
             for entry in entries {
                 text.push_str(&"#".repeat(entry.level.clamp(1, 6)));
@@ -118,101 +135,131 @@ fn read_pdf_text(path: &Path) -> Result<String> {
     Ok(text)
 }
 
-/// Immutable per-run snapshot. All tool paths pass scope and Vault validation.
-pub struct ToolHost {
-    pub vault: Vault,
-    pub scope: Scope,
-    pub excluded: Vec<PathBuf>,
-    pub index: Index,
-    pub sources: Vec<Source>,
-    pub source_prefix: String,
-    pub proposals: Vec<ChangeSet>,
-    overrides: BTreeMap<PathBuf, (String, Range<usize>)>,
+/// Full text stays on the desktop to reconstruct a proposal around the
+/// selection. Only the selected bytes can enter the shared search index.
+pub struct EditorSnapshot {
+    pub path: PathBuf,
+    pub text: String,
+    pub selection: Option<Range<usize>>,
+}
+
+pub struct Snapshot {
+    vault: Vault,
+    scope: Scope,
+    excluded: Vec<PathBuf>,
+    index: Index,
+    editor: Option<EditorSnapshot>,
     parsed_pdfs: BTreeSet<PathBuf>,
     pdf_errors: BTreeMap<PathBuf, String>,
-    read_ranges: BTreeMap<PathBuf, Vec<Range<usize>>>,
+    pdf_properties: BTreeMap<PathBuf, String>,
 }
-impl ToolHost {
-    pub fn new(
+
+impl Snapshot {
+    /// Capture once per explicit grant, off the UI thread. Later tab switches
+    /// or selections must never widen this grant.
+    pub fn capture(
         vault: Vault,
-        scope: Scope,
+        mut scope: Scope,
         excluded: Vec<PathBuf>,
-        snapshot: Option<(PathBuf, String, Range<usize>)>,
-    ) -> Result<Self> {
-        match &scope {
-            Scope::Notes(paths) if paths.is_empty() || paths.iter().any(|p| !relative(p)) => {
-                bail!("请提供有效的库内笔记路径")
-            }
-            Scope::Folder(path) if !relative(path) => {
-                bail!("请提供库内文件夹路径；根目录请使用全库范围")
-            }
-            _ => (),
-        }
-        let mut index = Index::default();
-        let mut overrides = BTreeMap::new();
-        if let Some((path, text, range)) = snapshot {
-            if text.get(range.clone()).is_none() {
-                bail!("选区已失效");
-            }
-            let path = if let Some(pdf) = inkstone_core::properties::parsed_pdf_source(&path) {
-                anyhow::ensure!(
-                    !is_excluded(&path, &excluded),
-                    "解析附件不在本次任务允许范围内"
+        mut editor: Option<EditorSnapshot>,
+        cache: &Index,
+        cancel: &AtomicBool,
+    ) -> Result<Arc<Self>> {
+        ensure!(
+            excluded.iter().all(|p| relative(p)),
+            "排除项须为库内相对路径"
+        );
+        match &mut scope {
+            Scope::Notes(paths) => {
+                paths.sort();
+                paths.dedup();
+                ensure!(
+                    !paths.is_empty()
+                        && paths
+                            .iter()
+                            .all(|p| relative(p) && (is_pdf(p) || is_markdown(p))),
+                    "请提供有效的笔记或 PDF 路径"
                 );
-                vault.path(&path)?;
-                pdf
+            }
+            Scope::Folder(path) => {
+                ensure!(
+                    relative(path) && vault.folder_path(path)?.is_dir(),
+                    "请提供有效的库内文件夹"
+                );
+            }
+            Scope::Vault => (),
+        }
+        if let Some(e) = &mut editor {
+            if let Some(pdf) = properties::parsed_pdf_source(&e.path) {
+                ensure!(!is_excluded(&e.path, &excluded), "解析附件已排除");
+                vault.path(&e.path)?;
+                e.path = pdf;
             } else {
-                anyhow::ensure!(!is_pdf(&path), "PDF 快照应来自解析附件");
-                path
-            };
-            overrides.insert(path, (text, range));
+                ensure!(!is_pdf(&e.path), "PDF 快照应来自解析附件");
+            }
+            ensure!(scope.allows(&e.path, &excluded), "当前文件不在共享范围内");
+            if let Some(range) = &e.selection {
+                ensure!(
+                    !range.is_empty() && e.text.get(range.clone()).is_some(),
+                    "选区已失效"
+                );
+                ensure!(
+                    matches!(&scope, Scope::Notes(paths) if paths.len()==1),
+                    "共享选区时只能指定当前文件"
+                );
+            }
         }
         let paths = match &scope {
             Scope::Notes(paths) => paths.clone(),
             _ => vault.scan_files()?,
         };
-        let mut updates = Vec::with_capacity(paths.len());
+        let mut updates = Vec::new();
         let mut parsed_pdfs = BTreeSet::new();
         let mut pdf_errors = BTreeMap::new();
+        let mut pdf_properties = BTreeMap::new();
         for path in paths {
+            ensure!(!cancel.load(Ordering::Relaxed), "共享已停止");
             if !scope.allows(&path, &excluded) {
                 continue;
             }
-            let pdf = if is_pdf(&path) {
-                match vault.file_path(&path) {
-                    Ok(file) => Some(file),
+            let active = editor.as_ref().filter(|e| e.path == path);
+            let text = if is_pdf(&path) {
+                let pdf = match vault.file_path(&path) {
+                    Ok(file) => file,
                     Err(inkstone_core::vault::VaultError::Io(e))
                         if e.kind() == ErrorKind::NotFound =>
                     {
                         continue;
                     }
                     Err(e) => return Err(e.into()),
+                };
+                let meta = properties::sidecar(&path);
+                if active.is_none_or(|e| e.selection.is_none())
+                    && !is_excluded(&meta, &excluded)
+                    && let Some(yaml) = read_indexable_note(&vault, &meta)?
+                {
+                    pdf_properties.insert(path.clone(), yaml);
                 }
-            } else {
-                None
-            };
-            let text = if let Some((text, range)) = overrides.get(&path) {
-                if pdf.is_some() {
-                    parsed_pdfs.insert(path.clone());
-                }
-                if range.len() > MAX_NOTE_BYTES {
-                    continue;
-                }
-                text[range.clone()].to_owned()
-            } else if let Some(pdf) = pdf {
                 let parsed = parsed_markdown(&path);
                 let body = (|| -> Result<String> {
+                    if let Some(e) = active {
+                        parsed_pdfs.insert(path.clone());
+                        return e.visible();
+                    }
                     if !is_excluded(&parsed, &excluded) && vault.path(&parsed)?.try_exists()? {
                         parsed_pdfs.insert(path.clone());
                         return read_indexable_note(&vault, &parsed)?
                             .context("解析附件不存在或过大");
                     }
-                    read_pdf_text(&pdf)
+                    read_pdf_text(&pdf, cancel)
                 })();
                 body.unwrap_or_else(|error| {
                     pdf_errors.insert(path.clone(), error.to_string());
                     String::new()
                 })
+            } else if let Some(e) = active {
+                vault.path(&path)?;
+                e.visible()?
             } else {
                 let Some(text) = read_indexable_note(&vault, &path)? else {
                     continue;
@@ -221,86 +268,42 @@ impl ToolHost {
             };
             updates.push((path, text));
         }
-        index.update_many(updates);
-        Ok(Self {
+        ensure!(!cancel.load(Ordering::Relaxed), "共享已停止");
+        let index = cache.scoped_snapshot(updates);
+        Ok(Arc::new(Self {
             vault,
             scope,
             excluded,
             index,
-            sources: vec![],
-            source_prefix: String::new(),
-            proposals: vec![],
-            overrides,
+            editor,
             parsed_pdfs,
             pdf_errors,
-            read_ranges: BTreeMap::new(),
-        })
+            pdf_properties,
+        }))
     }
-    fn fully_read(&self, path: &Path) -> bool {
-        let Some(note) = self.index.notes.get(path) else {
-            return false;
-        };
-        let Some(ranges) = self.read_ranges.get(path) else {
-            return false;
-        };
-        let mut ranges = ranges.clone();
-        ranges.sort_by_key(|r| r.start);
-        let mut end = 0;
-        for range in ranges {
-            if range.start > end {
-                return false;
-            }
-            end = end.max(range.end);
+
+    pub fn note_count(&self) -> usize {
+        self.index.notes.len()
+    }
+
+    pub fn session(self: &Arc<Self>, prefix: String) -> ToolHost {
+        ToolHost {
+            view: self.clone(),
+            prefix,
+            sources: Vec::new(),
+            reads: BTreeMap::new(),
         }
-        end >= note.text.len()
     }
-    fn local_replacement(&self, path: &Path, edit: &Value) -> Result<(Option<String>, String)> {
-        let id = edit["source"].as_str().context("缺少读取来源")?;
-        let source = self
-            .sources
-            .iter()
-            .find(|s| s.id == id && s.path == path)
-            .context("来源不属于本轮目标笔记")?;
-        let original = edit["original"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .context("缺少待替换原文")?;
-        let replacement = edit["replacement"].as_str().context("缺少替换文本")?;
-        let (text, base) = match self.overrides.get(path) {
-            Some((text, selection)) => (text.as_str(), selection.start),
-            None => (
-                self.index
-                    .notes
-                    .get(path)
-                    .context("笔记不存在")?
-                    .text
-                    .as_str(),
-                0,
-            ),
-        };
-        let range = source.range.clone();
-        let covered = self.read_ranges.get(path).is_some_and(|reads| {
-            reads
-                .iter()
-                .any(|r| base + r.start <= range.start && range.end <= base + r.end)
-        });
-        anyhow::ensure!(covered, "必须先读取目标段落");
-        let excerpt = text.get(range.clone()).context("无效的来源范围")?;
-        let start = excerpt.find(original).context("来源中找不到原文")?;
-        anyhow::ensure!(
-            excerpt.rfind(original) == Some(start),
-            "来源中原文不唯一，请提供更长原文或缩小读取范围"
-        );
-        let mut after = text.to_owned();
-        let start = range.start + start;
-        after.replace_range(start..start + original.len(), replacement);
-        Ok((Some(text.to_owned()), after))
+
+    fn editor_for(&self, path: &Path) -> Option<&EditorSnapshot> {
+        self.editor.as_ref().filter(|e| e.path == path)
     }
 
     fn check(&self, path: &Path) -> Result<()> {
-        if !self.scope.allows(path, &self.excluded) {
-            bail!("路径不在本次任务允许范围内");
-        }
+        ensure!(
+            self.scope.allows(path, &self.excluded),
+            "路径不在共享范围内"
+        );
         if is_pdf(path) {
             self.vault.file_path(path)?;
         } else {
@@ -308,575 +311,269 @@ impl ToolHost {
         }
         Ok(())
     }
-    fn cite(&mut self, path: &Path, range: Range<usize>) -> Result<Source> {
-        self.check(path)?;
-        let note = self.index.notes.get(path).context("笔记不存在")?;
-        let (text, range, unsaved) = if let Some((text, selection)) = self.overrides.get(path) {
-            (
-                text.as_str(),
-                range.start + selection.start..range.end + selection.start,
-                true,
-            )
-        } else {
-            (note.text.as_str(), range, false)
-        };
-        let source = Source {
-            id: format!("S{}{}", self.source_prefix, self.sources.len() + 1),
-            path: path.into(),
-            hash: hash(text),
-            range,
-            unsaved,
-            parsed_pdf: self.parsed_pdfs.contains(path),
-        };
-        self.sources.push(source.clone());
-        Ok(source)
-    }
-    pub fn call(&mut self, name: &str, args: Value) -> Result<Value> {
-        let offset = args["offset"].as_u64().unwrap_or(0).min(1_000_000) as usize;
-        let limit = args["limit"].as_u64().unwrap_or(20).clamp(1, 50) as usize;
-        match name {
-            "list_notes" => {
-                let paths: Vec<_> = self.index.notes.keys().skip(offset).take(limit).collect();
-                Ok(
-                    json!({"paths":paths,"next_offset":offset + paths.len(),"total":self.index.notes.len()}),
-                )
-            }
-            "search_notes" => {
-                let query = args["query"].as_str().context("缺少 query")?;
-                let hits = self
-                    .index
-                    .search_limited(query, false, Default::default(), false, offset + limit)
-                    .map_err(anyhow::Error::msg)?;
-                let mut result = vec![];
-                for hit in hits.into_iter().skip(offset).take(limit) {
-                    let source = self.cite(&hit.path, hit.offset..hit.match_end)?;
-                    result.push(json!({"source":source,"excerpt":hit.excerpt}));
+
+    fn context(&self) -> Value {
+        let current = self
+            .editor
+            .as_ref()
+            .map(|e| &e.path)
+            .or_else(|| match &self.scope {
+                Scope::Notes(notes)
+                    if notes.len() == 1 && self.index.notes.contains_key(&notes[0]) =>
+                {
+                    Some(&notes[0])
                 }
-                let titles: Vec<_> = self
+                _ => None,
+            });
+        let scope = match &self.scope {
+            Scope::Notes(_) if self.editor.as_ref().is_some_and(|e| e.selection.is_some()) => {
+                "selection"
+            }
+            Scope::Notes(_) => "notes",
+            Scope::Folder(_) => "folder",
+            Scope::Vault => "vault",
+        };
+        let folder = if let Scope::Folder(folder) = &self.scope {
+            Some(folder)
+        } else {
+            None
+        };
+        json!({"scope":scope,"folder":folder,"current_path":current,"total":self.note_count(),"snapshot":true})
+    }
+}
+
+impl EditorSnapshot {
+    fn visible(&self) -> Result<String> {
+        let text = match &self.selection {
+            Some(range) => &self.text[range.clone()],
+            None => self.text.as_str(),
+        };
+        ensure!(
+            text.len() <= MAX_NOTE_BYTES,
+            "共享内容超过 4 MiB，请缩小选区"
+        );
+        Ok(text.to_string())
+    }
+}
+
+/// Neither the full proposal nor internal citation anchors cross the IPC
+/// boundary. The desktop decides which actions are still admissible.
+pub enum Outcome {
+    Data(Value),
+    Open(PathBuf),
+    Reveal(Source),
+    Proposal {
+        changes: ChangeSet,
+        sources: Vec<Source>,
+        previews: Vec<String>,
+    },
+    Status(String),
+}
+
+/// Read receipts and source ids are private to one client connection.
+pub struct ToolHost {
+    view: Arc<Snapshot>,
+    prefix: String,
+    sources: Vec<Source>,
+    reads: BTreeMap<PathBuf, Vec<usize>>,
+}
+
+fn page(offset: Option<usize>, limit: Option<usize>) -> Result<(usize, usize)> {
+    let (offset, limit) = (offset.unwrap_or(0), limit.unwrap_or(20));
+    ensure!(
+        offset <= 1_000_000 && (1..=50).contains(&limit),
+        "offset 超过上限或 limit 不在 1 到 50 之间"
+    );
+    Ok((offset, limit))
+}
+
+impl ToolHost {
+    fn cite(&mut self, path: &Path, range: Range<usize>) -> Result<Value> {
+        ensure!(
+            self.sources.len() < 8192,
+            "本连接的来源已达上限，请重新共享"
+        );
+        self.view.check(path)?;
+        let note = self.view.index.notes.get(path).context("笔记不存在")?;
+        let editor = self.view.editor_for(path);
+        let start = editor
+            .and_then(|e| e.selection.as_ref())
+            .map_or(0, |r| r.start);
+        let id = format!("S{}-{}", self.prefix, self.sources.len() + 1);
+        let parsed_pdf = self.view.parsed_pdfs.contains(path);
+        let from_editor = editor.is_some();
+        let anchor = Source {
+            id: id.clone(),
+            path: path.to_owned(),
+            hash: hash(editor.map_or(&note.text, |e| &e.text)),
+            range: start + range.start..start + range.end,
+            from_editor,
+            parsed_pdf,
+        };
+        self.sources.push(anchor);
+        // The content hash and absolute offsets can also identify unshared text.
+        Ok(
+            json!({"id":id,"path":path,"range":range,"from_editor":from_editor,"parsed_pdf":parsed_pdf}),
+        )
+    }
+
+    pub fn execute(&mut self, call: Call) -> Result<Outcome> {
+        let view = &self.view;
+        let data = match call {
+            Call::Context(_) => view.context(),
+            Call::List(p) => {
+                let (offset, limit) = page(p.offset, p.limit)?;
+                let paths: Vec<_> = view.index.notes.keys().skip(offset).take(limit).collect();
+                json!({"paths":paths,"next_offset":offset+paths.len(),"total":view.note_count()})
+            }
+            Call::Search(p) => {
+                let (offset, limit) = page(p.offset, p.limit)?;
+                ensure!(
+                    !p.query.trim().is_empty() && p.query.len() <= 4096,
+                    "请输入 1 到 4096 字节的查询内容"
+                );
+                let hits = view
                     .index
-                    .filenames(query)
+                    .search_limited(&p.query, false, Default::default(), false, offset + limit)
+                    .map_err(anyhow::Error::msg)?;
+                let titles: Vec<_> = view
+                    .index
+                    .filenames(&p.query)
                     .into_iter()
                     .take(10)
                     .map(|h| h.path)
                     .collect();
-                Ok(json!({"matches":result,"titles":titles,"next_offset":offset + result.len()}))
+                let mut matches = vec![];
+                for hit in hits.into_iter().skip(offset).take(limit) {
+                    let source = self.cite(&hit.path, hit.offset..hit.match_end)?;
+                    matches.push(json!({"source":source,"excerpt":hit.excerpt}));
+                }
+                json!({"matches":matches,"titles":titles,"next_offset":offset+matches.len()})
             }
-            "read_note" | "outline" | "links" => {
-                let path = PathBuf::from(args["path"].as_str().context("缺少 path")?);
-                self.check(&path)?;
-                if let Some(error) = self.pdf_errors.get(&path) {
+            Call::Read(p) => {
+                view.check(&p.path)?;
+                if let Some(error) = view.pdf_errors.get(&p.path) {
                     bail!("{error}");
                 }
-                let note = self
+                let note = view
                     .index
                     .notes
-                    .get(&path)
+                    .get(&p.path)
                     .context("笔记不存在或过大")?
                     .clone();
-                if name == "outline" {
-                    return Ok(
-                        json!({"headings":note.parsed.headings.iter().skip(offset).take(limit).collect::<Vec<_>>()}),
-                    );
-                }
-                if name == "links" {
-                    let links: Vec<_> = self
-                        .index
-                        .outgoing(&path)
-                        .into_iter()
-                        .filter(|target| self.scope.allows(target, &self.excluded))
-                        .skip(offset)
-                        .take(limit)
-                        .collect();
-                    return Ok(
-                        json!({"links":links,"backlinks":self.index.backlinks(&path).into_iter().filter(|p| self.scope.allows(p, &self.excluded)).skip(offset).take(limit).collect::<Vec<_>>()}),
-                    );
-                }
-                let start = args["start"]
-                    .as_u64()
-                    .unwrap_or(0)
-                    .min(note.text.len() as u64) as usize;
-                let mut end = (start + 12000).min(note.text.len());
-                if let Some(value) = args["end"].as_u64() {
-                    end = end.min(value as usize);
-                }
-                if end < start || !note.text.is_char_boundary(start) {
-                    bail!("无效的 UTF-8 源码范围");
-                }
+                let start = p.start.unwrap_or_default();
+                ensure!(note.text.is_char_boundary(start), "无效的 UTF-8 起点");
+                let mut end = (start + 12000)
+                    .min(note.text.len())
+                    .min(p.end.unwrap_or(usize::MAX));
+                ensure!(end >= start, "无效的读取范围");
                 while !note.text.is_char_boundary(end) {
                     end -= 1;
                 }
-                let source = self.cite(&path, start..end)?;
-                self.read_ranges.entry(path).or_default().push(start..end);
-                Ok(
-                    json!({"source":source,"text":&note.text[start..end],"next_start":end,"total_bytes":note.text.len()}),
-                )
+                ensure!(
+                    start == end && end == note.text.len() || end > start,
+                    "读取范围不包含完整字符"
+                );
+                let source = self.cite(&p.path, start..end)?;
+                self.reads
+                    .entry(p.path)
+                    .or_default()
+                    .push(self.sources.len() - 1);
+                json!({"source":source,"text":&note.text[start..end],"next_start":end,"total_bytes":note.text.len()})
             }
-            "create_note" | "propose_changes" | "propose_replacements" => {
-                let edits = if name == "create_note" {
-                    std::slice::from_ref(&args)
+            Call::Outline(p) => {
+                let (offset, limit) = page(p.offset, p.limit)?;
+                view.check(&p.path)?;
+                if let Some(error) = view.pdf_errors.get(&p.path) {
+                    bail!("{error}");
+                }
+                let note = view.index.notes.get(&p.path).context("笔记不存在或过大")?;
+                let headings: Vec<_> = note
+                    .parsed
+                    .headings
+                    .iter()
+                    .skip(offset)
+                    .take(limit)
+                    .collect();
+                json!({"headings":headings,"next_offset":offset+headings.len(),"total":note.parsed.headings.len()})
+            }
+            Call::Links(p) => {
+                let (offset, limit) = page(p.offset, p.limit)?;
+                view.check(&p.path)?;
+                ensure!(view.index.notes.contains_key(&p.path), "笔记不存在或过大");
+                let links: Vec<_> = view
+                    .index
+                    .outgoing(&p.path)
+                    .into_iter()
+                    .filter(|path| view.index.notes.contains_key(path))
+                    .skip(offset)
+                    .take(limit)
+                    .collect();
+                let backlinks: Vec<_> = view
+                    .index
+                    .backlinks(&p.path)
+                    .into_iter()
+                    .filter(|path| view.index.notes.contains_key(path))
+                    .skip(offset)
+                    .take(limit)
+                    .collect();
+                json!({"links":links,"backlinks":backlinks})
+            }
+            Call::Properties(p) => {
+                let (offset, limit) = page(p.offset, p.limit)?;
+                view.check(&p.path)?;
+                ensure!(
+                    view.editor_for(&p.path)
+                        .is_none_or(|e| e.selection.is_none()),
+                    "共享选区时无法读取文件属性"
+                );
+                let note = view.index.notes.get(&p.path).context("笔记不存在或过大")?;
+                let text = if is_pdf(&p.path) {
+                    view.pdf_properties.get(&p.path).map_or("", String::as_str)
                 } else {
-                    args["changes"]
-                        .as_array()
-                        .context("缺少 changes")?
-                        .as_slice()
+                    &note.text
                 };
-                if edits.is_empty() || edits.len() > 100 {
-                    bail!("一次最多提出 100 篇修改");
-                }
-                if self
-                    .proposals
-                    .iter()
-                    .map(|s| s.changes.len())
-                    .sum::<usize>()
-                    + edits.len()
-                    > 100
-                {
-                    bail!("本次任务最多提出 100 篇修改，请拆分任务");
-                }
-                let mut set = ChangeSet::default();
-                let mut paths = BTreeSet::new();
-                for edit in edits {
-                    let path = PathBuf::from(edit["path"].as_str().context("缺少 path")?);
-                    anyhow::ensure!(!is_pdf(&path), "PDF 仅供查阅");
-                    self.check(&path)?;
-                    if self.proposals.iter().flat_map(|s| &s.changes).any(|c| {
-                        c.path.to_string_lossy().to_lowercase()
-                            == path.to_string_lossy().to_lowercase()
-                    }) {
-                        bail!("本轮已为该路径提出修改，请勿重复提案");
-                    }
-                    if !paths.insert(path.to_string_lossy().to_lowercase()) {
-                        bail!("方案中路径重复");
-                    }
-                    let (before, after) = if name == "propose_replacements" {
-                        self.local_replacement(&path, edit)?
-                    } else {
-                        let mut after = edit["content"]
-                            .as_str()
-                            .context("缺少完整 content")?
-                            .to_owned();
-                        let before = if name == "create_note" {
-                            if self.overrides.contains_key(&path)
-                                || self.index.notes.contains_key(&path)
-                                || self.vault.path(&path)?.try_exists()?
-                            {
-                                bail!("目标笔记已存在，请选择其他路径");
-                            }
-                            None
-                        } else if let Some((text, range)) = self.overrides.get(&path) {
-                            if !self.fully_read(&path) {
-                                bail!("必须先完整读取目标笔记（使用 next_start 继续读取）");
-                            }
-                            let mut full = text.clone();
-                            full.replace_range(range.clone(), &after);
-                            after = full;
-                            Some(text.clone())
-                        } else if let Some(note) = self.index.notes.get(&path) {
-                            if !self.fully_read(&path) {
-                                bail!("必须先完整读取目标笔记（使用 next_start 继续读取）");
-                            }
-                            Some(note.text.clone())
-                        } else {
-                            if self.vault.path(&path)?.try_exists()? {
-                                bail!("目标文件存在但未读取");
-                            }
-                            None
-                        };
-                        (before, after)
-                    };
-                    if after.len() > 1024 * 1024 {
-                        bail!("单篇提案超过 1 MiB");
-                    }
-                    set.changes.push(Change {
-                        path,
-                        before,
-                        after,
-                        reason: edit["reason"].as_str().unwrap_or("笔记修改提案").into(),
-                    });
-                }
-                // One proposal is one dependency group: accepting it cannot omit a
-                // newly-created note referenced by another change in the same group.
-                set.sources = self.sources.iter().map(|s| s.id.clone()).collect();
-                let bytes: usize = self
-                    .proposals
-                    .iter()
-                    .chain(std::iter::once(&set))
-                    .flat_map(|s| &s.changes)
-                    .map(|c| c.after.len())
-                    .sum();
-                if bytes > 4 * 1024 * 1024 {
-                    bail!("本次修改超过 4 MiB，请拆分任务");
-                }
-                self.proposals.push(set);
-                Ok(json!({"proposal":self.proposals.len(),"status":"等待用户审阅，尚未修改文件"}))
+                let values = properties::parse(text);
+                let total = values.len();
+                let fields: Vec<_> = values
+                    .into_iter()
+                    .skip(offset)
+                    .take(limit)
+                    .map(|item| {
+                        let value = serde_json::from_str::<Value>(&item.value)
+                            .unwrap_or(Value::String(item.value));
+                        json!({"name":item.name,"value":value})
+                    })
+                    .collect();
+                json!({"properties":fields,"total":total,"next_offset":offset+fields.len()})
             }
-            _ => bail!("未知工具"),
-        }
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn pdf_tools_prefer_parsed_markdown_and_fall_back_to_the_original() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        std::fs::create_dir(&root).unwrap();
-        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
-        let pdf = Path::new("paper.PDF");
-        std::fs::write(
-            root.join(pdf),
-            include_bytes!("../../inkstone-desktop/tests/fixtures/two-pages.pdf"),
-        )
-        .unwrap();
-        std::fs::write(root.join("note.md"), "[paper](paper.PDF)").unwrap();
-        let mut host = ToolHost::new(vault.clone(), Scope::Vault, vec![], None).unwrap();
-        let read = host.call("read_note", json!({"path":pdf})).unwrap();
-        assert!(read["text"].as_str().unwrap().contains("INKSTONE notes"));
-        assert!(!host.sources[0].parsed_pdf);
-        assert!(
-            !host.call("outline", json!({"path":pdf})).unwrap()["headings"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
-        assert_eq!(
-            host.call("links", json!({"path":pdf})).unwrap()["backlinks"],
-            json!(["note.md"])
-        );
-        assert!(
-            host.call(
-                "propose_changes",
-                json!({"changes":[{"path":pdf,"content":"new"}]})
-            )
-            .is_err()
-        );
-        let parsed = parsed_markdown(pdf);
-        std::fs::write(root.join(&parsed), "# 解析标题\n[[note]]").unwrap();
-        let mut host = ToolHost::new(vault, Scope::Vault, vec![], None).unwrap();
-        assert_eq!(
-            host.call("list_notes", json!({})).unwrap()["paths"],
-            json!(["note.md", pdf])
-        );
-        assert_eq!(
-            host.call("read_note", json!({"path":pdf})).unwrap()["text"],
-            "# 解析标题\n[[note]]"
-        );
-        assert!(host.sources[0].parsed_pdf);
-        assert_eq!(
-            host.call("links", json!({"path":pdf})).unwrap()["links"],
-            json!(["note.md"])
-        );
-        assert_eq!(
-            host.call("search_notes", json!({"query":"解析标题"}))
-                .unwrap()["matches"][0]["source"]["path"],
-            json!(pdf)
-        );
-        assert_eq!(
-            host.call("search_notes", json!({"query":"INKSTONE notes"}))
-                .unwrap()["matches"],
-            json!([])
-        );
-        assert!(host.call("read_note", json!({"path":parsed})).is_err());
-    }
-
-    #[test]
-    fn parsed_pdf_selection_limits_search_and_citation_ranges() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        std::fs::create_dir(&root).unwrap();
-        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
-        let pdf = Path::new("paper.pdf");
-        std::fs::write(root.join(pdf), b"unused").unwrap();
-        let text = "包含未选内容。选区";
-        let selected = text.find("选区").unwrap()..text.len();
-        let mut host = ToolHost::new(
-            vault,
-            Scope::Notes(vec![pdf.into()]),
-            vec![],
-            Some((parsed_markdown(pdf), text.into(), selected.clone())),
-        )
-        .unwrap();
-        let read = host.call("read_note", json!({"path":pdf})).unwrap();
-        assert_eq!(read["text"], "选区");
-        assert_eq!(host.sources[0].range, selected);
-        assert_eq!(host.sources[0].hash, hash(text));
-        assert!(host.sources[0].parsed_pdf && host.sources[0].unsaved);
-        assert_eq!(
-            host.call("search_notes", json!({"query":"未选内容"}))
-                .unwrap()["matches"],
-            json!([])
-        );
-    }
-
-    #[test]
-    fn oversized_notes_are_skipped_before_decoding_and_cannot_be_proposed_as_new() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        std::fs::create_dir(&root).unwrap();
-        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
-        let large = Path::new("large.md");
-        std::fs::write(root.join(large), [0xff]).unwrap();
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(root.join(large))
-            .unwrap()
-            .set_len(MAX_NOTE_BYTES as u64 + 1)
-            .unwrap();
-        std::fs::write(root.join("small.md"), "可读取").unwrap();
-        let mut host = ToolHost::new(vault.clone(), Scope::Vault, vec![], None).unwrap();
-        assert_eq!(host.index.note_paths(), [PathBuf::from("small.md")]);
-        let proposal = json!({"changes":[{"path": large, "content":"new"}]});
-        assert!(host.call("propose_changes", proposal).is_err());
-        assert!(host.proposals.is_empty());
-        std::fs::write(root.join(large), vec![b'a'; MAX_NOTE_BYTES]).unwrap();
-        assert_eq!(
-            read_indexable_note(&vault, large).unwrap().unwrap().len(),
-            MAX_NOTE_BYTES
-        );
-        std::fs::write(root.join(large), [0xff]).unwrap();
-        assert!(read_indexable_note(&vault, large).is_err());
-    }
-
-    #[test]
-    fn notes_scope_distinguishes_missing_and_empty_files_and_rechecks_creation() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        std::fs::create_dir(&root).unwrap();
-        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
-        vault.create(Path::new("empty.md"), "").unwrap();
-        let mut host = ToolHost::new(
-            vault.clone(),
-            Scope::Notes(vec!["new.md".into(), "empty.md".into()]),
-            vec![],
-            None,
-        )
-        .unwrap();
-        assert!(host.call("read_note", json!({"path":"new.md"})).is_err());
-        assert_eq!(
-            host.call("read_note", json!({"path":"empty.md"})).unwrap()["text"],
-            ""
-        );
-        host.call(
-            "propose_changes",
-            json!({"changes":[
-                {"path":"new.md","content":"new note"},
-                {"path":"empty.md","content":"updated empty note"}
-            ]}),
-        )
-        .unwrap();
-        let proposal = &host.proposals[0];
-        assert_eq!(proposal.changes[0].before, None);
-        assert_eq!(proposal.changes[1].before.as_deref(), Some(""));
-        proposal.validate(&vault).unwrap();
-        assert_eq!(vault.read(Path::new("new.md")).unwrap(), None);
-        vault
-            .create(Path::new("new.md"), "external content")
-            .unwrap();
-        assert!(proposal.validate(&vault).is_err());
-        proposal.apply(&vault, || false);
-        assert_eq!(
-            vault.read(Path::new("new.md")).unwrap().as_deref(),
-            Some("external content")
-        );
-        assert_eq!(
-            vault.read(Path::new("empty.md")).unwrap().as_deref(),
-            Some("")
-        );
-    }
-    #[test]
-    fn notes_scope_new_note_proposal_applies_without_overwriting_other_paths() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        std::fs::create_dir(&root).unwrap();
-        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
-        let mut host = ToolHost::new(
-            vault.clone(),
-            Scope::Notes(vec!["new.md".into()]),
-            vec![],
-            None,
-        )
-        .unwrap();
-        assert!(
-            host.call(
-                "propose_changes",
-                json!({"changes":[{"path":"other.md","content":"outside"}]})
-            )
-            .is_err()
-        );
-        host.call(
-            "propose_changes",
-            json!({"changes":[{"path":"new.md","content":"new note"}]}),
-        )
-        .unwrap();
-        host.proposals[0].validate(&vault).unwrap();
-        host.proposals[0].apply(&vault, || false);
-        assert_eq!(
-            vault.read(Path::new("new.md")).unwrap().as_deref(),
-            Some("new note")
-        );
-        assert_eq!(vault.read(Path::new("other.md")).unwrap(), None);
-    }
-    #[test]
-    fn create_note_only_proposes_new_paths_in_scope() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        std::fs::create_dir(&root).unwrap();
-        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
-        vault.create(Path::new("计划/已有.md"), "").unwrap();
-        let mut host = ToolHost::new(
-            vault.clone(),
-            Scope::Folder("计划".into()),
-            vec!["计划/私人".into()],
-            None,
-        )
-        .unwrap();
-        host.call("read_note", json!({"path":"计划/已有.md"}))
-            .unwrap();
-        for path in ["计划/已有.md", "其他.md", "计划/私人/a.md", "计划/a.pdf"] {
-            assert!(
-                host.call("create_note", json!({"path":path,"content":"正文"}))
-                    .is_err()
-            );
-        }
-        let path = Path::new("计划/下周.md");
-        let args = json!({"path":path,"content":"# 下周"});
-        host.call("create_note", args.clone()).unwrap();
-        assert!(host.call("create_note", args).is_err());
-        assert_eq!(host.proposals.len(), 1);
-        assert_eq!(host.proposals[0].changes[0].before, None);
-        assert_eq!(vault.read(path).unwrap(), None);
-        host.proposals[0].apply(&vault, || false);
-        assert_eq!(vault.read(path).unwrap().as_deref(), Some("# 下周"));
-    }
-    #[test]
-    fn scope_blocks_escape_and_exclusions() {
-        let s = Scope::Folder("work".into());
-        for path in [
-            "../work/a.md",
-            "/work/a.md",
-            "work/../a.md",
-            "work/private/a.md",
-            "work/.secret.md",
-            "work/a.txt",
-        ] {
-            assert!(!s.allows(Path::new(path), &["work/private".into()]));
-        }
-        assert!(s.allows(Path::new("work/a.md"), &[]));
-    }
-    #[test]
-    fn reads_nested_notes_using_native_directory_entries() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        let folder = PathBuf::from("项目").join("记录");
-        let note = folder.join("周报.md");
-        std::fs::create_dir_all(root.join(&folder)).unwrap();
-        std::fs::write(root.join(&note), "进展").unwrap();
-        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
-        for scope in [
-            Scope::Vault,
-            Scope::Folder(folder),
-            Scope::Notes(vec![note.clone()]),
-        ] {
-            let mut host = ToolHost::new(vault.clone(), scope, vec![], None).unwrap();
-            assert_eq!(
-                host.call("read_note", json!({"path": note})).unwrap()["text"],
-                "进展"
-            );
-        }
-    }
-
-    #[test]
-    fn selection_cannot_read_surroundings_and_proposal_never_writes() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        std::fs::create_dir(&root).unwrap();
-        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
-        vault.create(Path::new("a.md"), "secret中文tail").unwrap();
-        let mut host = ToolHost::new(
-            vault.clone(),
-            Scope::Notes(vec!["a.md".into()]),
-            vec![],
-            Some(("a.md".into(), "secret中文tail".into(), 6..12)),
-        )
-        .unwrap();
-        let read = host.call("read_note", json!({"path":"a.md"})).unwrap();
-        let hits = host.call("search_notes", json!({"query":"文"})).unwrap();
-        assert_eq!(
-            hits["matches"][0]["source"]["range"],
-            json!({"start":9,"end":12})
-        );
-        assert_eq!(read["text"], "中文");
-        assert_eq!(read["source"]["range"]["start"], 6);
-        host.call(
-            "propose_changes",
-            json!({"changes":[{"path":"a.md","content":"修改","reason":"test"}]}),
-        )
-        .unwrap();
-        assert_eq!(host.proposals[0].changes[0].after, "secret修改tail");
-        assert_eq!(
-            vault.read(Path::new("a.md")).unwrap().unwrap(),
-            "secret中文tail"
-        );
-        assert!(host.call("read_note", json!({"path":"../a.md"})).is_err());
-    }
-    #[test]
-    fn replacement_uses_only_unique_text_in_read_selection() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        std::fs::create_dir(&root).unwrap();
-        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
-        let text = "外甲乙乙丙外";
-        vault.create(Path::new("a.md"), text).unwrap();
-        let mut host = ToolHost::new(
-            vault,
-            Scope::Vault,
-            vec![],
-            Some(("a.md".into(), text.into(), 3..15)),
-        )
-        .unwrap();
-        let read = host
-            .call("read_note", json!({"path":"a.md","end":9}))
-            .unwrap();
-        let mut replace = |original: &str| {
-            host.call("propose_replacements",json!({"changes":[{"path":"a.md","source":read["source"]["id"],"original":original,"replacement":"新","reason":"test"}]}))
+            Call::Open(p) => {
+                view.check(&p.path)?;
+                ensure!(view.index.notes.contains_key(&p.path), "文件不在快照中");
+                return Ok(Outcome::Open(p.path));
+            }
+            Call::Reveal(p) => {
+                let source = self
+                    .sources
+                    .iter()
+                    .find(|s| s.id == p.source)
+                    .context("来源不属于当前连接")?;
+                view.check(&source.path)?;
+                return Ok(Outcome::Reveal(source.clone()));
+            }
+            Call::Status(p) => return Ok(Outcome::Status(p.proposal_id)),
+            Call::Create(edit) => {
+                return self.propose(std::iter::once(edit), |edit| self.full_edit(edit, true));
+            }
+            Call::Changes(batch) => {
+                return self.propose(batch.changes.into_iter(), |edit| {
+                    self.full_edit(edit, false)
+                });
+            }
+            Call::Replace(batch) => {
+                return self.propose(batch.changes.into_iter(), |edit| self.replace(edit));
+            }
         };
-        for invalid in ["外", "丙", "乙", ""] {
-            assert!(replace(invalid).is_err());
-        }
-        replace("甲乙").unwrap();
-        assert_eq!(host.proposals[0].changes[0].after, "外新乙丙外");
-        assert_eq!(
-            host.vault.read(Path::new("a.md")).unwrap().as_deref(),
-            Some(text)
-        );
-    }
-
-    #[test]
-    fn partial_read_cannot_replace_full_note() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        std::fs::create_dir(&root).unwrap();
-        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
-        vault.create(Path::new("a.md"), &"a".repeat(13000)).unwrap();
-        let mut host = ToolHost::new(vault, Scope::Vault, vec![], None).unwrap();
-        host.call("read_note", json!({"path":"a.md"})).unwrap();
-        let proposal = json!({"changes":[{"path":"a.md","content":"new","reason":"test"}]});
-        assert!(host.call("propose_changes", proposal.clone()).is_err());
-        host.call("read_note", json!({"path":"a.md","start":12000}))
-            .unwrap();
-        assert!(host.call("propose_changes", proposal).is_ok());
-    }
-    #[cfg(unix)]
-    #[test]
-    fn symlink_read_is_rejected() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        std::fs::create_dir(&root).unwrap();
-        std::fs::write(dir.path().join("outside.md"), "secret").unwrap();
-        std::os::unix::fs::symlink(dir.path().join("outside.md"), root.join("alias.md")).unwrap();
-        let vault = Vault::open(&root, dir.path().join("history")).unwrap();
-        let mut host = ToolHost::new(vault, Scope::Vault, vec![], None).unwrap();
-        assert!(host.call("read_note", json!({"path":"alias.md"})).is_err());
+        Ok(Outcome::Data(data))
     }
 }

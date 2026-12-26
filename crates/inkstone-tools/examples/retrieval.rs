@@ -1,7 +1,9 @@
 //! Reproducible synthetic notebook retrieval benchmark; never opens a user's vault.
+use inkstone_core::index::Index;
 use inkstone_core::vault::Vault;
-use inkstone_tools::{Scope, ToolHost};
+use inkstone_tools::{Call, Outcome, Scope, Snapshot};
 use serde_json::json;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 fn main() -> anyhow::Result<()> {
     let count = std::env::args()
@@ -24,16 +26,32 @@ fn main() -> anyhow::Result<()> {
     }
     let vault = Vault::open(&root, dir.path().join("history"))?;
     let start = Instant::now();
-    let mut host = ToolHost::new(vault.clone(), Scope::Vault, vec![], None)?;
+    let index = Index::default();
+    let cancel = AtomicBool::new(false);
+    let view = Snapshot::capture(vault.clone(), Scope::Vault, vec![], None, &index, &cancel)?;
+    let mut host = view.session("bench".into());
     let build_ms = start.elapsed().as_millis();
     let start = Instant::now();
-    let hits = host.call("search_notes", json!({"query":"版本恢复","limit":20}))?;
+    let Outcome::Data(hits) = host.execute(Call::parse(
+        "search_notes",
+        json!({"query":"版本恢复","limit":20}),
+    )?)?
+    else {
+        unreachable!()
+    };
     let search_ms = start.elapsed().as_millis();
     let start = Instant::now();
-    let single = ToolHost::new(vault, Scope::Notes(vec!["note-0.md".into()]), vec![], None)?;
+    let single = Snapshot::capture(
+        vault,
+        Scope::Notes(vec!["note-0.md".into()]),
+        vec![],
+        None,
+        &index,
+        &cancel,
+    )?;
     println!(
         "{}",
-        json!({"notes":count,"scoped_notes":single.index.notes.len(),"build_ms":build_ms,"search_ms":search_ms,"single_note_ms":start.elapsed().as_millis(),"hits":hits["matches"].as_array().map(Vec::len)})
+        json!({"notes":count,"scoped_notes":single.note_count(),"build_ms":build_ms,"search_ms":search_ms,"single_note_ms":start.elapsed().as_millis(),"hits":hits["matches"].as_array().map(Vec::len)})
     );
     Ok(())
 }

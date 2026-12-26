@@ -84,6 +84,24 @@ impl Index {
     pub fn build(vault: &Vault) -> Result<Self, VaultError> {
         Self::build_from_files(vault, vault.scan_files()?)
     }
+    /// Build a self-contained view. Reuse parse results only when the supplied
+    /// bytes match, but always resolve names and backlinks within this view.
+    pub fn scoped_snapshot(&self, texts: impl IntoIterator<Item = (PathBuf, String)>) -> Self {
+        let mut snapshot = Self::default();
+        for (path, text) in texts {
+            let note = match self.notes.get(&path) {
+                Some(note) if note.text == text => note.clone(),
+                _ => Arc::new(IndexedNote {
+                    parsed: parse(&text),
+                    text,
+                    times: Default::default(),
+                }),
+            };
+            snapshot.notes.insert(path, note);
+        }
+        snapshot.rebuild_lookup();
+        snapshot
+    }
     /// Verify current disk contents while reusing unchanged parsed notes.
     /// Used before moves so external edits are included in link planning even
     /// when their watcher events have not yet reached the workspace.
