@@ -178,7 +178,7 @@ impl Workspace {
         .child(
             div()
                 .text_color(colors.muted)
-                .child("关闭设置后共享继续。请在客户端审阅修改，墨砚不会再次确认。"),
+                .child("本机客户端自动接入，可直接修改共享的 Markdown。请在客户端审阅修改。"),
         )
     }
 
@@ -204,8 +204,7 @@ impl Workspace {
                 )
             });
         for (&id, client) in &grant.clients {
-            let pending = client.approve.is_some();
-            let mut row = div()
+            let row = div()
                 .flex()
                 .flex_col()
                 .gap_1p5()
@@ -217,11 +216,6 @@ impl Workspace {
                         .font_weight(FontWeight::MEDIUM)
                         .child(client.name.clone()),
                 );
-            if pending {
-                row = row.child(div().text_color(colors.muted).child(
-                    "允许读取快照、打开来源并直接修改共享笔记？名称由客户端提供，仅允许可信连接。",
-                ));
-            }
             view = view.child(
                 row.child(
                     div()
@@ -229,34 +223,19 @@ impl Workspace {
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .when(!pending, |v| {
-                            v.child(div().text_color(colors.accent).child("已连接"))
-                        })
+                        .child(div().text_color(colors.accent).child("已连接"))
                         .child(div().flex_1())
                         .child(
                             Button::new(("mcp-disconnect", id as usize))
                                 .debug_selector(move || format!("mcp-disconnect-{id}"))
                                 .ghost()
                                 .small()
-                                .label(if pending { "拒绝" } else { "断开" })
+                                .label("断开")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.sharing.disconnect(id);
                                     cx.notify();
                                 })),
-                        )
-                        .when(pending, |v| {
-                            v.child(
-                                Button::new(("mcp-allow", id as usize))
-                                    .debug_selector(move || format!("mcp-allow-{id}"))
-                                    .primary()
-                                    .small()
-                                    .label("允许")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.sharing.approve(id);
-                                        cx.notify();
-                                    })),
-                            )
-                        }),
+                        ),
                 ),
             );
         }

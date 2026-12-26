@@ -1,7 +1,7 @@
 //! Local MCP sharing is opt-in. One explicit grant freezes the scope, the
 //! focused editor's text and its selection until the user stops sharing.
 use super::*;
-use inkstone_mcp::{Approval, Disconnect, Event, Events, Reply, Responder, Server};
+use inkstone_mcp::{Disconnect, Event, Events, Reply, Responder, Server};
 use inkstone_tools::{Call, EditorSnapshot, Outcome, Scope, Snapshot, ToolHost};
 use serde_json::json;
 use std::{
@@ -57,11 +57,9 @@ impl Drop for Preparation {
 
 struct Client {
     name: String,
-    approve: Option<Approval>,
     disconnect: Disconnect,
     // A request temporarily moves the session to a background thread.
     host: Option<ToolHost>,
-    prefix: String,
     lifetime: Arc<()>,
 }
 
@@ -103,13 +101,7 @@ impl State {
         if self.preparing.is_some() {
             return Some("准备共享");
         }
-        self.grant.as_ref().map(|g| {
-            if g.clients.values().any(|c| c.approve.is_some()) {
-                "MCP 待确认"
-            } else {
-                "MCP 共享中"
-            }
-        })
+        self.grant.as_ref().map(|_| "MCP 共享中")
     }
 
     pub(super) fn stop(&mut self) {
@@ -119,32 +111,12 @@ impl State {
         self.error.clear();
     }
 
-    fn approve(&mut self, id: u64) {
-        let Some(grant) = self.grant.as_mut() else {
-            return;
-        };
-        let Some(client) = grant.clients.get_mut(&id) else {
-            return;
-        };
-        let Some(approve) = client.approve.take() else {
-            return;
-        };
-        if approve.send(true).is_ok() {
-            client.host = Some(grant.snapshot.session(client.prefix.clone()));
-        } else {
-            grant.clients.remove(&id);
-        }
-    }
-
     fn disconnect(&mut self, id: u64) {
         if let Some(client) = self
             .grant
             .as_mut()
             .and_then(|grant| grant.clients.remove(&id))
         {
-            if let Some(approve) = client.approve {
-                let _ = approve.send(false);
-            }
             let _ = client.disconnect.send(());
         }
     }
@@ -415,7 +387,6 @@ impl Workspace {
             Event::Connect {
                 id,
                 client,
-                approve,
                 disconnect,
             } => {
                 let time = SystemTime::now()
@@ -427,15 +398,11 @@ impl Workspace {
                     id,
                     Client {
                         name: client,
-                        approve: Some(approve),
                         disconnect,
-                        host: None,
-                        prefix,
+                        host: Some(grant.snapshot.session(prefix)),
                         lifetime: Arc::new(()),
                     },
                 );
-                self.notifications
-                    .publish("有新的 MCP 连接请求，请在「设置 → MCP」确认。".into());
             }
             Event::Closed(id) => {
                 grant.clients.remove(&id);

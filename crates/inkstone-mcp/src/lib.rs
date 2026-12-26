@@ -1,6 +1,6 @@
 //! Authenticated local channel between the stdio adapter and a sharing desktop.
 //! A live connection belongs to exactly one grant and gets one request at a
-//! time. Closing a grant drops all of its streams, including pending approvals.
+//! time. Closing a grant drops all of its streams.
 mod endpoint;
 
 use endpoint::{ClientStream, Endpoint, Listener};
@@ -22,7 +22,6 @@ use tokio::{
 
 const MAX_FRAME: usize = 8 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
-const APPROVAL_TIMEOUT: Duration = Duration::from_secs(45);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const OFFLINE: &str = "墨砚未共享。请打开墨砚，在「设置 → MCP」中开始共享，再重试。";
 const DISCONNECTED: &str = "墨砚连接已断开。请核对共享范围和实际写入结果，系统不会自动重发。";
@@ -40,7 +39,6 @@ pub fn app_dir() -> Option<PathBuf> {
 }
 
 pub type Reply = Result<Value, String>;
-pub type Approval = oneshot::Sender<bool>;
 pub type Disconnect = oneshot::Sender<()>;
 pub type Responder = oneshot::Sender<Reply>;
 pub type Events = mpsc::Receiver<Event>;
@@ -49,7 +47,6 @@ pub enum Event {
     Connect {
         id: u64,
         client: String,
-        approve: Approval,
         disconnect: Disconnect,
     },
     Request {
@@ -191,25 +188,16 @@ async fn serve(
     } else {
         client
     };
-    let (approve, decision) = oneshot::channel();
     let (disconnect, mut revoked) = oneshot::channel();
     events
         .send(Event::Connect {
             id,
             client,
-            approve,
             disconnect,
         })
         .await
         .map_err(|_| io::ErrorKind::BrokenPipe)?;
-    let accepted = tokio::select! {
-        value = timeout(APPROVAL_TIMEOUT, decision) => matches!(value, Ok(Ok(true))),
-        _ = stream.read_u8() => return Ok(()),
-    };
-    send(&mut stream, &accepted).await?;
-    if !accepted {
-        return Ok(());
-    }
+    send(&mut stream, &true).await?;
     loop {
         let call = tokio::select! {
             biased;
@@ -260,15 +248,12 @@ impl Connection {
         )
         .await
         .map_err(|_| DISCONNECTED)?;
-        let accepted = timeout(
-            APPROVAL_TIMEOUT + IO_TIMEOUT,
-            receive::<bool>(&mut stream, 16),
-        )
-        .await
-        .map_err(|_| "请在墨砚中确认连接")?
-        .map_err(|_| DISCONNECTED)?;
+        let accepted = timeout(IO_TIMEOUT, receive::<bool>(&mut stream, 16))
+            .await
+            .map_err(|_| DISCONNECTED)?
+            .map_err(|_| DISCONNECTED)?;
         if !accepted {
-            return Err("墨砚未批准连接或确认超时，请在桌面端检查授权。".into());
+            return Err(DISCONNECTED.into());
         }
         Ok(Self { stream })
     }
@@ -343,16 +328,12 @@ mod tests {
         ));
         let interact = async {
             let Some(Event::Connect {
-                approve,
-                disconnect,
-                client,
-                ..
+                disconnect, client, ..
             }) = events.recv().await
             else {
-                panic!("missing approval")
+                panic!("missing connection")
             };
             assert_eq!(client, "test");
-            approve.send(true).unwrap();
             let Some(Event::Request { reply, .. }) = events.recv().await else {
                 panic!("missing call")
             };

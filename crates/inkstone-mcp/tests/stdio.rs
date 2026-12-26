@@ -66,7 +66,7 @@ async fn next(events: &mut Events) -> Event {
 }
 
 #[tokio::test]
-async fn stdio_discovers_offline_prompts_once_and_never_replays_a_write() {
+async fn stdio_discovers_offline_connects_automatically_and_never_replays_a_write() {
     let dir = tempfile::tempdir().unwrap();
     let mut bridge = Client::start(dir.path());
     bridge.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
@@ -102,10 +102,10 @@ async fn stdio_discovers_offline_prompts_once_and_never_replays_a_write() {
     assert_eq!(bridge.response(4)["error"]["code"], -32602);
 
     let (server, mut events) = Server::start(&dir.path().join("Inkstone")).unwrap();
-    bridge.call(5, "get_context", json!({}));
+    bridge.call(6, "read_note", json!({"path":"a.md"}));
     let Event::Connect {
+        id,
         client,
-        approve,
         disconnect,
         ..
     } = next(&mut events).await
@@ -113,21 +113,6 @@ async fn stdio_discovers_offline_prompts_once_and_never_replays_a_write() {
         panic!()
     };
     assert_eq!(client, "test client");
-    approve.send(false).unwrap();
-    assert_eq!(bridge.response(5)["result"]["isError"], true);
-    assert!(matches!(next(&mut events).await, Event::Closed(_)));
-    drop(disconnect);
-    bridge.call(6, "read_note", json!({"path":"a.md"}));
-    let Event::Connect {
-        id,
-        approve,
-        disconnect,
-        ..
-    } = next(&mut events).await
-    else {
-        panic!()
-    };
-    approve.send(true).unwrap();
     let Event::Request {
         id: request_id,
         call,

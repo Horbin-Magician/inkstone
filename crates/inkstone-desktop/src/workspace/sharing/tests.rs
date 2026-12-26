@@ -124,7 +124,7 @@ fn drive<T>(
 }
 
 #[gpui::test]
-fn local_client_requires_consent_and_applies_only_to_the_granted_selection(
+fn local_client_connects_automatically_and_applies_only_to_the_granted_selection(
     cx: &mut TestAppContext,
 ) {
     // The real socket thread wakes the foreground executor.
@@ -171,28 +171,22 @@ fn local_client_requires_consent_and_applies_only_to_the_granted_selection(
         .enable_all()
         .build()
         .unwrap();
-    let mut connect = |button| {
-        let mut decided = false;
-        let result = drive(
+    let connect = |cx: &mut VisualTestContext| {
+        drive(
             &rt,
-            &mut visual,
+            cx,
             Connection::connect(&endpoint, "test client".into()),
-            |cx| {
-                if !decided
-                    && handle
-                        .update(cx, |w, _, _| w.sharing.status_label() == Some("MCP 待确认"))
-                        .unwrap()
-                {
-                    click(cx, button);
-                    decided = true;
-                }
-            },
-        );
-        assert!(decided);
-        result
+            |_| {},
+        )
+        .unwrap()
     };
-    assert!(connect("mcp-disconnect-1").is_err());
-    let mut client = Some(connect("mcp-allow-2").unwrap());
+    let first = connect(&mut visual);
+    click(&mut visual, "mcp-disconnect-1");
+    assert!(
+        rt.block_on(first.request(Call::parse("get_context", json!({})).unwrap()))
+            .is_err()
+    );
+    let mut client = Some(connect(&mut visual));
     handle
         .update(&mut visual, |w, window, cx| {
             w.close_overlays(window, cx);

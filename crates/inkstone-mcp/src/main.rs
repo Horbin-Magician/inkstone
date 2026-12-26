@@ -1,5 +1,5 @@
 //! Local stdio MCP adapter. Discovery never requires a running desktop, and
-//! the first actual notebook call prompts for access in the sharing window.
+//! the first notebook call connects to the local sharing window.
 use inkstone_mcp::{Connection, Reply, app_dir};
 use inkstone_tools::Call;
 use rmcp::{
