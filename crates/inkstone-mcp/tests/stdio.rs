@@ -177,6 +177,16 @@ async fn stdio_discovers_offline_connects_automatically_and_never_replays_a_writ
         assert_eq!(bridge.response(id)["result"]["isError"], true);
         assert!(events.try_recv().is_err());
     }
+    // An advertised form that fails must never fall back to direct execution.
+    bridge.call(11, "open_note", json!({"path":"a.md"}));
+    let request: Value = serde_json::from_str(&bridge.output.recv_timeout(WAIT).unwrap()).unwrap();
+    assert_eq!(request["method"], "elicitation/create");
+    bridge.send(
+        json!({"jsonrpc":"2.0","id":request["id"],"error":{"code":-32601,"message":"Unavailable"}}),
+    );
+    assert_eq!(bridge.response(11)["result"]["isError"], true);
+    assert!(events.try_recv().is_err());
+
     bridge.call(
         7,
         "apply_changes",
@@ -199,7 +209,7 @@ async fn stdio_discovers_offline_connects_automatically_and_never_replays_a_writ
 }
 
 #[tokio::test]
-async fn clients_without_form_support_cannot_write() {
+async fn clients_without_forms_can_write_and_navigate_without_elicitation() {
     let dir = tempfile::tempdir().unwrap();
     let (_server, mut events) = Server::start(&dir.path().join("Inkstone")).unwrap();
     let mut bridge = Client::start(dir.path());
@@ -208,19 +218,41 @@ async fn clients_without_form_support_cannot_write() {
     }}));
     bridge.response(1);
     bridge.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
-    bridge.call(
-        2,
-        "apply_changes",
-        json!({"changes":[{"path":"a.md","content":"x"}]}),
-    );
+    bridge.call(2, "get_context", json!({}));
     let Event::Connect {
         disconnect: _guard, ..
     } = next(&mut events).await
     else {
         panic!()
     };
-    let response = bridge.response(2);
-    assert_eq!(response["result"]["isError"], true);
-    assert!(response.to_string().contains("不支持 MCP 表单确认"));
-    assert!(events.try_recv().is_err());
+    let Event::Request { reply, .. } = next(&mut events).await else {
+        panic!()
+    };
+    reply.send(Ok(json!({}))).unwrap();
+    bridge.response(2);
+    for (id, name, args) in [
+        (
+            3,
+            "apply_changes",
+            json!({"changes":[{"path":"a.md","content":"x"}]}),
+        ),
+        (
+            4,
+            "apply_replacements",
+            json!({"changes":[{"path":"a.md","source":"S1","original":"x","replacement":"y"}]}),
+        ),
+        (5, "open_note", json!({"path":"a.md"})),
+        (6, "reveal_source", json!({"source":"S1"})),
+    ] {
+        bridge.call(id, name, args);
+        let Event::Request { call, reply, .. } = next(&mut events).await else {
+            panic!()
+        };
+        assert_eq!(call.name(), name);
+        reply.send(Ok(json!({"ok":true}))).unwrap();
+        assert_eq!(
+            bridge.response(id)["result"]["structuredContent"]["ok"],
+            true
+        );
+    }
 }
