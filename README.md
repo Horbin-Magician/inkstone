@@ -18,7 +18,7 @@ Windows x64 可选择安装器或便携 ZIP，Apple Silicon Mac 可下载 DMG。
 - **PDF 转 Markdown**　默认在导入 PDF 后自动识别元信息并生成 Markdown 附件，可在「设置 → PDF 解析」关闭。缺少所选组件时，点击状态栏的「PDF 解析组件待下载」，再点对应任务的「重试」即可下载并解析。也可以在文件树右键 PDF 选择「解析为 Markdown」即开始后台解析。已有 Markdown 附件时，手动重新解析会保留原附件，并将新结果另存为同目录的「文件名-解析稿-序号.md」普通笔记，可随笔记库同步。首次使用时按需安装 Xberg 本地引擎，可在「设置 → PDF 解析」中分别启用论文版面、表格结构、中文扫描识别和独立公式识别。启用「独立公式」后，Rust 在本机运行 ONNX 模型，将检测到的独立公式转为可编辑的 LaTeX 块，并附原式截图供核对。无法确定正文位置时，公式按页附在文末。所需模型首次使用时下载并缓存，文档在本机转换。解析结果和插图保存在 PDF 旁的隐藏附件 `.inkstone-<文件名>.parsed.md` 中。文件图标从淡色开始，随解析阶段由下向上填实。打开 PDF 后，点击工具栏最右侧的「Markdown」即可在普通笔记标签页中阅读、编辑、搜索或分屏查看解析内容。编辑会保存到该附件。点击右上角的「返回 PDF 原文」按钮可回到原来的阅读位置。
 - **后台任务**　点击右下角「回收站管理」右侧的「后台任务管理」，可在当前工作区的弹窗中查看论文识别、附件扫描和链接检查的状态。每个工作区最多同时运行两个任务；排队中和运行中的任务可取消，失败或取消后可重试。
 - **同步与恢复**　WebDAV 可在设备间同步笔记库。需要找回内容时，可查看单篇笔记的版本历史，或从整库备份恢复。同步、备份和导出的操作见 [使用指南](docs/GUIDE.md)。
-- **MCP 共享与审阅**　在「设置 → MCP」选择要共享的选区、笔记、PDF 或目录，允许 Codex、Claude Code 等本地客户端检索快照并提交修改提案。在右侧栏「修改审阅」核对差异，确认后才应用。首次使用可从 MCP 设置中复制接入命令，详见 [MCP 使用指南](docs/MCP.md)。
+- **MCP 共享**　在「设置 → MCP」选择选区、笔记、PDF 或目录。允许连接后，客户端可以直接修改共享的 Markdown，请在客户端审阅并确认写入。首次使用可从 MCP 设置中复制接入命令，详见 [MCP 使用指南](docs/MCP.md)。
 
 ## 从源码运行
 
@@ -39,10 +39,10 @@ Cargo workspace 的成员分工如下。
 | Crate | 职责 |
 | --- | --- |
 | [inkstone-core](crates/inkstone-core) | Markdown 解析与编辑规则、文件存储、索引、搜索、备份和导出 |
-| [inkstone-tools](crates/inkstone-tools) | 工具定义、共享快照、笔记检索、来源与修改提案 |
+| [inkstone-tools](crates/inkstone-tools) | 工具定义、共享快照、笔记检索、来源与修改校验 |
 | [inkstone-mcp](crates/inkstone-mcp) | 本机通信与 stdio MCP 适配器，生成可执行文件 `inkstone-mcp` |
 | [inkstone-pdf](crates/inkstone-pdf) | 打开 PDF、识别公式并将论文转换为带图片引用的 Markdown |
-| [inkstone-desktop](crates/inkstone-desktop) | GPUI 编辑器、工作区、原生窗口、共享授权和修改审阅，生成可执行文件 `inkstone` |
+| [inkstone-desktop](crates/inkstone-desktop) | GPUI 编辑器、工作区、原生窗口、共享授权和条件写入，生成可执行文件 `inkstone` |
 
 在仓库根目录构建和检查整个工作区：
 
