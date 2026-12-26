@@ -50,7 +50,7 @@
 | workspace.rs | 工作区共享状态、动作定义与轮询调度 |
 | workspace/session.rs | 工作区初始化、笔记库选择 / 加载与会话恢复 |
 | workspace/file_sync.rs | RefreshBatch 收集本轮变更，按受影响路径读取打开的文档并协调索引与目录树 |
-| workspace/sharing.rs、sharing/panel.rs | 共享范围、快照、逐连接授权、后台调用和最近活动 |
+| workspace/sharing.rs、sharing/panel.rs | 共享范围、快照、自动接入、后台调用和最近活动 |
 | workspace/sharing/edits.rs | 核对编辑器状态、执行条件写入并返回逐篇结果 |
 | workspace/note_files.rs | 新建、快速记录、重命名、回收及恢复副本 |
 | workspace/note_open.rs | 打开笔记、选择目标视图与恢复视图状态 |
@@ -298,7 +298,7 @@ inkstone-desktop ── inkstone-tools ── inkstone-core
 
 ### 连接与快照
 
-`inkstone-tools/src/request.rs` 统一定义工具名、参数、JSON Schema 和只读标记。适配器无需笔记库即可初始化和列出工具。桌面默认不监听，用户手动开启共享后才在后台构建快照并创建本机端点。应用数据目录中的 `mcp.lock` 保证单一共享窗口，`mcp-v1.json` 只在共享期间发布随机地址和本次凭据。Unix 使用私有临时目录，Windows 命名管道拒绝远程连接。连接名仅作显示，握手通过后仍须用户逐个确认。
+`inkstone-tools/src/request.rs` 统一定义工具名、参数、JSON Schema 和只读标记。适配器无需笔记库即可初始化和列出工具。成功加载笔记库后自动在后台构建整库快照并创建本机端点。独立文件窗口仅共享当前文件。应用数据目录中的 `mcp.lock` 保证单一共享窗口，`mcp-v2.json` 只在共享期间发布随机地址和本次凭据。Unix 使用私有临时目录，Windows 命名管道拒绝远程连接。连接名仅作显示，本机凭据握手通过后自动建立会话。
 
 `Snapshot` 只索引允许的文件。复用原索引的条件是路径和正文完全一致，名称查找、链接和反链在快照内部重建。共享选区时只有选中文字进入索引。编辑器的完整原文留在桌面，用于定位来源与重建全文。原生 PDF 阅读器只传出当前页划选文字。当前内容以外的范围从磁盘读取。
 
@@ -306,7 +306,7 @@ inkstone-desktop ── inkstone-tools ── inkstone-core
 
 ### 客户端审阅与条件写入
 
-客户端负责展示差异、确认和审阅记录。墨砚在允许连接时授予范围内的读写权限，无法验证客户端的审批过程。`apply_changes` 和 `apply_replacements` 均标记为可能改写内容。整篇替换先核实完整读取记录，局部替换要求原文在指定读取片段中唯一。修改选区时由工具层拼回周围原文。
+客户端负责展示差异、确认和审阅记录。适配器在转发写入、打开文件或定位来源前发起 MCP 表单请求，要求客户端返回 accept 且 confirm 为 true。未声明表单能力或请求失败时拒绝执行。桌面不重复确认，也无法验证客户端的审批过程。`apply_changes` 和 `apply_replacements` 均标记为可能改写内容。整篇替换先核实完整读取记录，局部替换要求原文在指定读取片段中唯一。修改选区时由工具层拼回周围原文。
 
 修改单篇已打开笔记时，先核对编辑器内容和保存状态，复用可撤销的编辑路径。其余情况使用独占文件操作和 `changes::ChangeSet`。应用前核对所有基线，每篇写入时再次检查，首次失败或停止后返回逐文件 `ApplyReport`。多个文件之间没有原子事务。
 
