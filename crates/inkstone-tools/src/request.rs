@@ -60,13 +60,13 @@ tools! {
     Properties(NotePage) => "get_properties", true,
         "分页读取笔记的 YAML 属性或 PDF 附件属性。只共享选区时不可用。";
     Open(Note) => "open_note", false,
-        "在墨砚中打开已共享的笔记或 PDF。仅在用户需要查看文件时使用。";
+        "在墨砚中打开已共享的笔记或 PDF。需在客户端确认。";
     Reveal(Citation) => "reveal_source", false,
-        "在墨砚定位本连接的 read_note 或 search_notes 返回的 source.id。内容已经变化时只打开文件。";
+        "在墨砚定位本连接的 read_note 或 search_notes 返回的 source.id。内容已经变化时只打开文件。需在客户端确认。";
     Replace(Batch<Replacement>) => "apply_replacements", false,
-        "在客户端审阅确认后调用，直接替换共享 Markdown。每篇使用 read_note 返回的 source.id 和该片段中唯一的非空原文。单篇已打开笔记只更新编辑器，其余写入磁盘。";
+        "需在客户端展示差异并逐次确认，直接替换共享 Markdown。每篇使用 read_note 返回的 source.id 和该片段中唯一的非空原文。单篇已打开笔记只更新编辑器，其余写入磁盘。";
     Changes(Batch<Edit>) => "apply_changes", false,
-        "在客户端审阅确认后调用，直接新建或覆盖共享 Markdown。已有目标须先完整读取，选区只传选区新内容。每篇一个条目。单篇已打开笔记只更新编辑器，其余写入磁盘。";
+        "需在客户端展示差异并逐次确认，直接新建或覆盖共享 Markdown。已有目标须先完整读取，选区只传选区新内容。每篇一个条目。单篇已打开笔记只更新编辑器，其余写入磁盘。";
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
