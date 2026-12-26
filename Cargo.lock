@@ -3528,7 +3528,7 @@ dependencies = [
 
 [[package]]
 name = "inkstone-core"
-version = "0.7.2"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3558,7 +3558,7 @@ dependencies = [
 
 [[package]]
 name = "inkstone-desktop"
-version = "0.7.2"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3600,7 +3600,7 @@ dependencies = [
 
 [[package]]
 name = "inkstone-mcp"
-version = "0.7.2"
+version = "0.8.0"
 dependencies = [
  "getrandom 0.4.3",
  "inkstone-tools",
@@ -3613,7 +3613,7 @@ dependencies = [
 
 [[package]]
 name = "inkstone-pdf"
-version = "0.7.2"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "image",
@@ -3634,7 +3634,7 @@ dependencies = [
 
 [[package]]
 name = "inkstone-tools"
-version = "0.7.2"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "inkstone-core",
