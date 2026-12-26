@@ -467,7 +467,6 @@ impl Workspace {
             .px_3()
             .py_3()
             .gap_3()
-            .child(self.sharing_panel(cx))
             .child(
                 div()
                     .flex()

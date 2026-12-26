@@ -14,6 +14,8 @@ pub(super) fn setting_switch(id: impl Into<ElementId>) -> gpui_component::switch
 /// Settings navigation sections: (group title, [(tab index, label, icon)]).
 type SettingsNavItem = (usize, &'static str, &'static str);
 
+pub(super) const MCP_TAB: usize = 12;
+
 const SETTINGS_SECTIONS: &[(&str, &[SettingsNavItem])] = &[
     ("个性化", &[(5, "外观", "palette"), (6, "界面", "monitor")]),
     (
@@ -30,6 +32,7 @@ const SETTINGS_SECTIONS: &[(&str, &[SettingsNavItem])] = &[
             (7, "备份与恢复", "history"),
             (8, "云同步", "cloud"),
             (11, "PDF 解析", "file-text"),
+            (MCP_TAB, "MCP", "plug"),
         ],
     ),
     ("应用", &[(9, "关于与更新", "info")]),
@@ -43,6 +46,18 @@ pub(super) struct SearchTarget {
 
 // Each result points to a rendered setting. Aliases include familiar names and shortcuts.
 const SEARCH_SETTINGS: &[(usize, &str, &str, &str)] = &[
+    (
+        MCP_TAB,
+        "mcp-setup-row",
+        "客户端接入",
+        "Codex Claude Code 命令",
+    ),
+    (
+        MCP_TAB,
+        "mcp-sharing",
+        "共享与授权",
+        "笔记 范围 连接 排除 快照",
+    ),
     (
         5,
         "theme-row",
@@ -588,6 +603,12 @@ impl Workspace {
 }
 
 impl Workspace {
+    pub(super) fn open_mcp_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ui.settings = true;
+        self.select_settings_tab(MCP_TAB, window, cx);
+        window.focus(&self.ui.modal_focus, cx);
+    }
+
     pub(super) fn select_settings_tab(
         &mut self,
         tab: usize,
@@ -782,6 +803,30 @@ impl Workspace {
                                 )
                             }),
                     ),
+                )
+                .into_any_element();
+        }
+        if self.ui.settings_tab == MCP_TAB {
+            let setup = self.settings_row(
+                "mcp-setup-row",
+                "客户端接入",
+                "复制 Codex 或 Claude Code 的接入命令，在终端运行后重启客户端。",
+                self.copy_connection_menu(cx),
+                false,
+                14.,
+            );
+            let sharing = self.settings_target("mcp-sharing", self.sharing_panel(cx));
+            return div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(self.settings_nav(cx))
+                .child(
+                    self.settings_content()
+                        .gap_2()
+                        .child(self.settings_title("MCP"))
+                        .child(self.settings_group("", vec![setup]))
+                        .child(self.settings_group("共享与授权", vec![sharing.into_any_element()])),
                 )
                 .into_any_element();
         }

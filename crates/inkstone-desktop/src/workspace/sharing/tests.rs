@@ -145,7 +145,9 @@ fn local_client_requires_consent_and_cannot_apply_its_own_proposal(cx: &mut Test
             w.add_tab("a.md".into(), Some(original.into()), false, window, cx);
             let editor = w.tabs[0].save.editor.clone();
             editor.update(cx, |s, cx| s.set_selected_range(7..13, cx));
-            w.open_reviews(cx);
+            w.execute_command(120, window, cx);
+            assert!(w.ui.settings);
+            assert_eq!(w.ui.settings_tab, settings_ui::MCP_TAB);
             editor
         })
         .unwrap();
@@ -190,6 +192,14 @@ fn local_client_requires_consent_and_cannot_apply_its_own_proposal(cx: &mut Test
     };
     assert!(connect("mcp-disconnect-1").is_err());
     let mut client = Some(connect("mcp-allow-2").unwrap());
+    handle
+        .update(&mut visual, |w, window, cx| {
+            w.close_overlays(window, cx);
+            w.execute_command(119, window, cx);
+        })
+        .unwrap();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(visual.debug_bounds("mcp-stop").is_none());
     let mut request = |cx: &mut VisualTestContext, name, args: Value| {
         let call = Call::parse(name, args).unwrap();
         let (next, response) =
@@ -230,6 +240,7 @@ fn local_client_requires_consent_and_cannot_apply_its_own_proposal(cx: &mut Test
             assert_eq!(editor.read(cx).value().as_ref(), original);
         })
         .unwrap();
+    click(&mut visual, "status-sharing");
     click(&mut visual, "mcp-stop");
     let closed = client
         .unwrap()

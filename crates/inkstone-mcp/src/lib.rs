@@ -24,7 +24,7 @@ const MAX_FRAME: usize = 8 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(45);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
-const OFFLINE: &str = "墨砚未共享。请打开墨砚，在右侧栏「共享与审阅」中开始共享，再重试。";
+const OFFLINE: &str = "墨砚未共享。请打开墨砚，在「设置 → MCP」中开始共享，再重试。";
 const DISCONNECTED: &str = "墨砚连接已断开。请核对共享范围和待审阅提案，系统不会自动重发。";
 
 pub fn app_dir() -> Option<PathBuf> {

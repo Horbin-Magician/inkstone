@@ -122,7 +122,7 @@ impl Workspace {
             (0, "list", "大纲"),
             (1, "links", "链接"),
             (4, "inbox", "属性"),
-            (5, "plug", "MCP 共享与审阅"),
+            (5, "square-pen", "修改审阅"),
         ];
         const BUTTON_WIDTH: f32 = 32.;
         const PADDING: f32 = 6.;

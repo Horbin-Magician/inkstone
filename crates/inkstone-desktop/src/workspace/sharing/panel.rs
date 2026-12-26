@@ -37,12 +37,15 @@ fn registration_command(path: &std::path::Path, claude: bool) -> String {
 }
 
 impl Workspace {
-    fn copy_connection_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::workspace) fn copy_connection_menu(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let weak = cx.entity().downgrade();
         Button::new("mcp-setup")
             .ghost()
             .xsmall()
-            .label("接入")
+            .label("复制命令")
             .accessibility_label("复制 MCP 接入命令")
             .child(icon("chevron-down"))
             .dropdown_menu(move |mut menu, _, _| {
@@ -172,11 +175,9 @@ impl Workspace {
                     this.begin_sharing(target.as_ref().ok(), window, cx)
                 })),
         )
-        .child(
-            div()
-                .text_color(colors.muted)
-                .child("首次调用时需确认连接。外部工具提交的修改由你审阅。"),
-        )
+        .child(div().text_color(colors.muted).child(
+            "首次调用时需确认连接。关闭设置后共享继续，修改提案在右侧栏「修改审阅」中处理。",
+        ))
     }
 
     fn sharing_clients(&self, grant: &Grant, colors: Palette, cx: &mut Context<Self>) -> Div {
@@ -292,14 +293,6 @@ impl Workspace {
     pub(in crate::workspace) fn sharing_panel(&self, cx: &mut Context<Self>) -> Div {
         let colors = crate::theme::palette(self.ui.prefs.light);
         let active = self.sharing.status_label().is_some();
-        let header = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("MCP 共享"))
-            .child(div().flex_1())
-            .child(self.copy_connection_menu(cx));
         let body = match &self.sharing.grant {
             Some(grant) => self.sharing_clients(grant, colors, cx),
             None if active => div().text_color(colors.muted).child("正在准备共享快照…"),
@@ -310,11 +303,9 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_2()
-            .pb_3()
-            .border_b_1()
-            .border_color(colors.border)
+            .py_4()
+            .whitespace_normal()
             .text_size(px(MIN_UI_FONT_SIZE))
-            .child(header)
             .when(active, |v| {
                 v.child(
                     Button::new("mcp-stop")

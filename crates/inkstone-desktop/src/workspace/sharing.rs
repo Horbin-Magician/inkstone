@@ -434,7 +434,7 @@ impl Workspace {
                     },
                 );
                 self.notifications
-                    .publish("有新的 MCP 连接请求，请在「共享与审阅」确认。".into());
+                    .publish("有新的 MCP 连接请求，请在「设置 → MCP」确认。".into());
             }
             Event::Closed(id) => {
                 grant.clients.remove(&id);
@@ -549,7 +549,7 @@ impl Workspace {
                     previews,
                 )?;
                 self.notifications.publish(format!(
-                    "收到 {files} 篇笔记的修改提案，请在「共享与审阅」中查看。"
+                    "收到 {files} 篇笔记的修改提案，请在右侧栏「修改审阅」中查看。"
                 ));
                 Ok(json!({"proposal_id":proposal_id,"status":"pending","files":files}))
             }

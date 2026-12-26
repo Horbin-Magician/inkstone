@@ -2634,13 +2634,16 @@ impl Render for Workspace {
                         .when_some(self.sharing.status_label(), |bar, label| {
                             bar.child(
                                 Button::new("status-sharing")
+                                    .debug_selector(|| "status-sharing".into())
                                     .ghost()
                                     .compact()
                                     .label(label)
                                     .icon(icon("plug").size(px(15.)))
                                     .text_color(colors.accent)
                                     .tooltip("管理 MCP 连接和共享范围")
-                                    .on_click(cx.listener(|this, _, _, cx| this.open_reviews(cx))),
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_mcp_settings(window, cx)
+                                    })),
                             )
                         })
                         .when(self.settings_save.error().is_some(), |bar| {

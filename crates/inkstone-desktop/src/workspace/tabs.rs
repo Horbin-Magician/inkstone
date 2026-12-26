@@ -194,7 +194,7 @@ impl Workspace {
                 let span = reader.read(cx).selected_span();
                 if span != last_span {
                     last_span = span;
-                    if this.ui.right_mode == 5 && this.ui.prefs.right_open {
+                    if this.ui.settings && this.ui.settings_tab == settings_ui::MCP_TAB {
                         cx.notify();
                     }
                 }
