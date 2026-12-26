@@ -7,7 +7,8 @@ use std::{
     path::PathBuf,
 };
 
-const LOCATOR: &str = "mcp-v1.json";
+// Older adapters could forward writes without asking the harness.
+const LOCATOR: &str = "mcp-v2.json";
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Endpoint {

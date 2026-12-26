@@ -178,7 +178,7 @@ impl Workspace {
         .child(
             div()
                 .text_color(colors.muted)
-                .child("本机客户端自动接入，可直接修改共享的 Markdown。请在客户端审阅修改。"),
+                .child("打开笔记库时自动共享全库。写入和管理操作需在客户端确认。"),
         )
     }
 
@@ -193,7 +193,7 @@ impl Workspace {
                     .child(grant.label.clone()),
             )
             .child(div().text_color(colors.muted).child(format!(
-                "已共享 {} 个文件的快照。内容变化后请重新共享。",
+                "已共享 {} 个文件的快照。本机客户端自动接入，写入和管理操作需在客户端确认。内容变化后请重新共享。",
                 grant.snapshot.note_count()
             )))
             .when(grant.clients.is_empty(), |v| {

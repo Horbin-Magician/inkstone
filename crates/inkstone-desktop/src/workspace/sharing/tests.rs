@@ -181,6 +181,14 @@ fn local_client_connects_automatically_and_applies_only_to_the_granted_selection
         .unwrap()
     };
     let first = connect(&mut visual);
+    let (first, result) = drive(
+        &rt,
+        &mut visual,
+        first.request(Call::parse("get_context", json!({})).unwrap()),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(result.unwrap()["scope"], "selection");
     click(&mut visual, "mcp-disconnect-1");
     assert!(
         rt.block_on(first.request(Call::parse("get_context", json!({})).unwrap()))
@@ -227,7 +235,35 @@ fn local_client_connects_automatically_and_applies_only_to_the_granted_selection
         .unwrap()
         .request(Call::parse("get_context", json!({})).unwrap());
     assert!(rt.block_on(closed).is_err());
-    assert!(!endpoint.join("mcp-v1.json").exists());
+    assert!(!endpoint.join("mcp-v2.json").exists());
+}
+
+#[gpui::test]
+fn loading_a_vault_shares_all_saved_notes_until_stopped(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_kit::init);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    std::fs::create_dir_all(root.join("nested")).unwrap();
+    std::fs::write(root.join("a.md"), "first").unwrap();
+    std::fs::write(root.join("nested/b.md"), "second").unwrap();
+    let handle = cx.add_window(Workspace::new);
+    handle
+        .update(cx, |w, window, cx| w.load_vault(root, window, cx))
+        .unwrap();
+    cx.run_until_parked();
+    handle
+        .update(cx, |w, _, _| {
+            assert!(w.sharing.mode == Mode::Vault);
+            let grant = w.sharing.grant.as_ref().expect("automatic sharing");
+            assert_eq!(grant.snapshot.note_count(), 2);
+            w.sharing.stop();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    handle
+        .update(cx, |w, _, _| assert!(w.sharing.status_label().is_none()))
+        .unwrap();
 }
 
 #[gpui::test]
@@ -240,7 +276,7 @@ fn cancelling_preparation_and_switching_vaults_revoke_the_grant(cx: &mut TestApp
     let vault = Vault::open(&root, dir.path().join("history")).unwrap();
     let endpoint = app_dir()
         .join(inkstone_tools::hash(&vault.root.to_string_lossy()))
-        .join("mcp-v1.json");
+        .join("mcp-v2.json");
     let path = root.join("a.md");
     std::fs::write(&path, "saved").unwrap();
     vault.create("b.md".as_ref(), "not shared").unwrap();

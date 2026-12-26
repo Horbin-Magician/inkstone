@@ -23,7 +23,7 @@ use tokio::{
 const MAX_FRAME: usize = 8 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
-const OFFLINE: &str = "墨砚未共享。请打开墨砚，在「设置 → MCP」中开始共享，再重试。";
+const OFFLINE: &str = "墨砚未共享。请打开笔记库并等待共享就绪，检查桌面端与适配器版本是否一致。";
 const DISCONNECTED: &str = "墨砚连接已断开。请核对共享范围和实际写入结果，系统不会自动重发。";
 
 pub fn app_dir() -> Option<PathBuf> {
@@ -294,7 +294,7 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(
-                std::fs::metadata(dir.path().join("mcp-v1.json"))
+                std::fs::metadata(dir.path().join("mcp-v2.json"))
                     .unwrap()
                     .permissions()
                     .mode()
@@ -355,7 +355,7 @@ mod tests {
             .await
             .unwrap();
         drop(server);
-        assert!(!dir.path().join("mcp-v1.json").exists());
+        assert!(!dir.path().join("mcp-v2.json").exists());
         assert!(
             conn.request(Call::parse("get_context", json!({})).unwrap())
                 .await

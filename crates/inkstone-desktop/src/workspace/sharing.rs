@@ -1,5 +1,5 @@
-//! Local MCP sharing is opt-in. One explicit grant freezes the scope, the
-//! focused editor's text and its selection until the user stops sharing.
+//! A loaded vault shares a saved snapshot automatically. Standalone windows
+//! only share the opened file. A manual stop lasts until the next vault load.
 use super::*;
 use inkstone_mcp::{Disconnect, Event, Events, Reply, Responder, Server};
 use inkstone_tools::{Call, EditorSnapshot, Outcome, Scope, Snapshot, ToolHost};
@@ -64,8 +64,9 @@ struct Client {
 }
 
 struct Grant {
-    _server: Server,
+    // Cancel the UI receiver before server shutdown wakes the channel.
     _events: Task<()>,
+    _server: Server,
     snapshot: Arc<Snapshot>,
     label: String,
     clients: BTreeMap<u64, Client>,
@@ -261,6 +262,19 @@ impl Workspace {
             excluded,
             label,
         })
+    }
+
+    pub(super) fn share_on_load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sharing.mode = if self.standalone {
+            Mode::Current
+        } else {
+            Mode::Vault
+        };
+        let target = self
+            .standalone
+            .then(|| self.sharing_target(cx).ok())
+            .flatten();
+        self.begin_sharing(target.as_ref(), window, cx);
     }
 
     fn begin_sharing(

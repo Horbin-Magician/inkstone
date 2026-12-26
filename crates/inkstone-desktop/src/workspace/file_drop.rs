@@ -59,6 +59,7 @@ impl Workspace {
         Arc::make_mut(&mut self.index).update(note.path.clone(), note.text.clone());
         self.files = self.index.note_paths();
         self.add_tab(note.path, Some(note.text), false, window, cx);
+        self.share_on_load(window, cx);
         cx.notify();
     }
 

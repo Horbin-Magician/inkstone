@@ -509,6 +509,7 @@ impl Workspace {
                         recent_vault::remember(this.vault.as_ref().unwrap().root.clone(), cx);
                         inkstone_core::startup_trace::mark("ui_loaded");
                         this.load_startup_recoveries(cx);
+                        this.share_on_load(window, cx);
                         if inkstone_core::startup_trace::enabled() {
                             cx.on_next_frame(window, |_, window, cx| {
                                 cx.on_next_frame(window, |_, _, _| {
