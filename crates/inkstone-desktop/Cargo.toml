@@ -16,7 +16,6 @@ async-channel = "=2.5.0"
 pdfium-render.workspace = true
 inkstone-pdf.workspace = true
 inkstone-tools.workspace = true
-inkstone-agent.workspace = true
 inkstone-core = { workspace = true, features = ["graphics"] }
 gpui.workspace = true
 gpui-component.workspace = true

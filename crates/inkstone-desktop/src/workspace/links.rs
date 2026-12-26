@@ -52,7 +52,7 @@ impl Workspace {
                         });
                     });
                 } else {
-                    self.agent.stale_source();
+                    self.reviews.stale_source();
                 }
             }
         }

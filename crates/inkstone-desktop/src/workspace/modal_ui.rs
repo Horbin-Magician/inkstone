@@ -13,7 +13,7 @@ impl Workspace {
         self.command_open
             || self.ui.quick_open
             || self.ui.settings
-            || self.agent.review.is_some()
+            || self.reviews.dialog.is_some()
             || self.ui.trash_open
             || self.ui.link_update.is_some()
     }
@@ -52,7 +52,7 @@ impl Workspace {
     pub(super) fn modal(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let recovery = self.recovery_hub_is_open() || self.ui.history.is_some();
         let picker = self.command_open || self.ui.quick_open;
-        let review = self.agent.review.is_some();
+        let review = self.reviews.dialog.is_some();
         let diagram = self
             .ui
             .diagram_preview

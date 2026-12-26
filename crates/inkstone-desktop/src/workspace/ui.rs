@@ -884,9 +884,6 @@ pub(super) fn icon(name: &str) -> Icon {
         }
         "stop" => Some("M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"),
         "library" => Some("M4 4h4v16H4zM10 4h4v16h-4zM16.5 4.5l3.8-1 3.2 15.5-3.8 1z"),
-        "wrench" => Some(
-            "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z",
-        ),
         "quote" => Some("M3 20c3 0 7-1 7-8V5H3v7h4M14 20c3 0 7-1 7-8V5h-7v7h4"),
         "list-checks" => Some("M3 7l2 2 4-4M3 17l2 2 4-4M13 6h8M13 12h8M13 18h8"),
         "download" => Some("M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"),
@@ -1449,7 +1446,7 @@ impl Workspace {
 
     pub(super) fn close_review_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ui.diagram_preview = None;
-        self.agent.review = None;
+        self.reviews.dialog = None;
         self.ui.background_tasks_open = false;
         self.ui.trash_open = false;
         self.ui.history = None;
@@ -2509,9 +2506,6 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &ToggleTaskLine, w, cx| this.execute_command(35, w, cx)),
             )
-            .on_action(cx.listener(|this, _: &AgentAsk, w, cx| this.open_agent(112, w, cx)))
-            .on_action(cx.listener(|this, _: &AgentPolish, w, cx| this.open_agent(113, w, cx)))
-            .on_action(cx.listener(|this, _: &AgentSummary, w, cx| this.open_agent(114, w, cx)))
             .on_action(cx.listener(|this, _: &Save, w, cx| this.save_current(w, cx)))
             .on_action(cx.listener(|this, _: &SaveAll, w, cx| this.save_all(w, cx)))
             .on_action(cx.listener(|this, _: &OpenVault, w, cx| this.choose_vault(w, cx)))

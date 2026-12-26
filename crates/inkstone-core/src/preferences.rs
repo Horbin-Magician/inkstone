@@ -297,6 +297,8 @@ impl Preferences {
             None
         };
         let mut value = main.or(backup).unwrap_or_default();
+        // Retired command IDs must not be rebound to another action.
+        value.hotkeys.retain(|id, _| !matches!(id, 112..=114));
         value.folder_columns.retain(|key| !key.contains('\0'));
         value
             .folder_column_weights
@@ -310,7 +312,7 @@ impl Preferences {
         if value.left_panel > 2 {
             value.left_panel = 0;
         }
-        if !matches!(value.right_panel, 0 | 1 | 4) {
+        if !matches!(value.right_panel, 0 | 1 | 4 | 5) {
             value.right_panel = 0;
         }
         (value, warning)
@@ -522,6 +524,7 @@ mod tests {
                 "local_graph": {"depth": 3},
                 "tags": {"query": "work"},
                 "right_panel": 3,
+                "hotkeys": {"4":["ctrl-s"],"112":["f2"],"113":["f3"],"114":["f4"]},
                 "font_size": 21,
                 "open_paths": ["笔记.md"],
                 "bookmarks": ["收藏.md"],
@@ -533,6 +536,8 @@ mod tests {
         let prefs = Preferences::load(&path);
         assert_eq!(prefs.font_size, 21.);
         assert_eq!(prefs.right_panel, 0);
+        assert_eq!(prefs.hotkeys.len(), 1);
+        assert_eq!(prefs.hotkeys[&4], ["ctrl-s"]);
         assert_eq!(prefs.open_paths, [PathBuf::from("笔记.md")]);
         assert_eq!(prefs.bookmarks, [PathBuf::from("收藏.md")]);
         prefs.save(&path).unwrap();

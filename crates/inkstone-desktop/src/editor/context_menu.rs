@@ -120,13 +120,7 @@ pub(super) fn build(state: &EditorState) -> NativeMenu {
             );
         }
     }
-    menu.separator().submenu(
-        "Agent 助手",
-        NativeMenu::new()
-            .menu("发送给 Agent", Box::new(crate::workspace::AgentAsk))
-            .menu("润色", Box::new(crate::workspace::AgentPolish))
-            .menu("摘要", Box::new(crate::workspace::AgentSummary)),
-    )
+    menu
 }
 
 impl EditorPane {

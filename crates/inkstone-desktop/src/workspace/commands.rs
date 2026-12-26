@@ -142,9 +142,7 @@ commands! {
     Focus = 109, "切换专注模式", "";
     Capture = 110, "快速记录（时间命名的新笔记）", "";
     TableEditor = 111, "可视化编辑光标所在表格", "";
-    AgentAsk = 112, "发送当前笔记、PDF 或选区给 Agent", "";
-    AgentPolish = 113, "Agent 润色选区或当前笔记", "";
-    AgentSummary = 114, "Agent 摘要选区或当前笔记", "";
+    Reviews = 119, "打开修改审阅", "";
     NumberHeadings = 115, "切换当前文章标题自动编号", "";
     CleanupImages = 116, "清理未使用的图片（先预览）", "";
 }
@@ -293,7 +291,7 @@ impl Workspace {
             return;
         };
         match command {
-            Cmd::AgentAsk | Cmd::AgentPolish | Cmd::AgentSummary => self.open_agent(id, window, cx),
+            Cmd::Reviews => self.open_reviews(cx),
             Cmd::NumberHeadings => self.toggle_heading_numbering(cx),
             Cmd::CleanupImages => self.open_unused_image_cleanup(window, cx),
             Cmd::NewNote => self.focus_new(window, cx),
@@ -604,7 +602,22 @@ mod tests {
         for &(id, _, _) in COMMANDS {
             assert_eq!(CommandId::from_id(id).unwrap() as usize, id);
         }
-        for id in [28, 29, 43, 44, 75, 76, 77, 78, 97, 108, usize::MAX] {
+        for id in [
+            28,
+            29,
+            43,
+            44,
+            75,
+            76,
+            77,
+            78,
+            97,
+            108,
+            112,
+            113,
+            114,
+            usize::MAX,
+        ] {
             assert_eq!(CommandId::from_id(id), None);
         }
     }

@@ -30,7 +30,6 @@ const SETTINGS_SECTIONS: &[(&str, &[SettingsNavItem])] = &[
             (7, "备份与恢复", "history"),
             (8, "云同步", "cloud"),
             (11, "PDF 解析", "file-text"),
-            (10, "Agent", "sparkles"),
         ],
     ),
     ("应用", &[(9, "关于与更新", "info")]),
@@ -189,26 +188,6 @@ const SEARCH_SETTINGS: &[(usize, &str, &str, &str)] = &[
         "检查更新",
         "版本 下载 安装 更新说明 update version",
     ),
-    (
-        10,
-        "agent-current-config",
-        "当前模型配置",
-        "模型与权限 OpenAI GPT",
-    ),
-    (10, "agent-config-name", "配置名称", "模型"),
-    (10, "agent-config-model", "模型名称", "OpenAI GPT"),
-    (10, "agent-config-url", "模型服务地址", "URL OpenAI"),
-    (10, "agent-config-key", "模型 API Key", "密钥 OpenAI"),
-    (10, "agent-config-context", "上下文容量", "token"),
-    (10, "agent-config-output", "输出上限", "token"),
-    (10, "agent-config-excluded", "排除目录", "权限 范围"),
-    (
-        10,
-        "agent-web-key",
-        "DeepSeek 联网 API Key",
-        "联网搜索 密钥",
-    ),
-    (10, "agent-actions", "测试连接与工具", "新增配置 保存配置"),
 ];
 
 fn settings_tab_name(tab: usize) -> &'static str {
@@ -808,9 +787,6 @@ impl Workspace {
         }
         if self.ui.settings_tab == 11 {
             return self.pdf_parse_settings(cx);
-        }
-        if self.ui.settings_tab == 10 {
-            return self.agent_settings_panel(cx);
         }
         if self.ui.settings_tab == 9 {
             return self.update_settings_panel(cx);

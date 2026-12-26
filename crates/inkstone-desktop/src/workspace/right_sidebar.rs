@@ -122,7 +122,7 @@ impl Workspace {
             (0, "list", "大纲"),
             (1, "links", "链接"),
             (4, "inbox", "属性"),
-            (5, "sparkles", "Agent"),
+            (5, "square-pen", "修改审阅"),
         ];
         const BUTTON_WIDTH: f32 = 32.;
         const PADDING: f32 = 6.;
@@ -250,7 +250,7 @@ impl Workspace {
                 .size_full()
                 .bg(self.bg())
                 .child(self.right_header(cx))
-                .child(self.agent_panel(cx))
+                .child(self.reviews_panel(cx))
                 .into_any_element();
         }
         let pane = self.current_pane();
