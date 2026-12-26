@@ -6,10 +6,10 @@ use std::{
 
 use gpui::{
     AnyElement, App, DefiniteLength, Div, ElementId, FontStyle, FontWeight, HighlightStyle, Hsla,
-    Image, ImageFormat, ImageSource, InteractiveElement as _, IntoElement, IsZero as _, Length,
-    ObjectFit, Overflow, ParentElement, Pixels, Rems, ScrollHandle, SharedString, SharedUri,
+    Image, ImageSource, InteractiveElement as _, IntoElement, IsZero as _, Length, ObjectFit,
+    Overflow, ParentElement, Pixels, Rems, ScrollHandle, SharedString, SharedUri,
     StatefulInteractiveElement, StyleRefinement, Styled, StyledImage as _, WhiteSpace, Window, div,
-    img, prelude::FluentBuilder as _, px, relative, rems,
+    img, prelude::FluentBuilder as _, px, relative, rems, svg,
 };
 use markdown::mdast;
 
@@ -37,8 +37,7 @@ use super::{
     utils::{data_url_image, list_item_prefix, ordered_list_ordinal},
 };
 
-const CHECK_SVG_LIGHT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="m3.25 8.25 3 3 6.5-7" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
-const CHECK_SVG_DARK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="m3.25 8.25 3 3 6.5-7" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+const CHECK_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="m3.25 8.25 3 3 6.5-7" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
 
 /// The block-level nodes.
 #[derive(Debug, Clone, PartialEq)]
@@ -2941,11 +2940,6 @@ impl BlockNode {
                 } else {
                     style.foreground()
                 };
-                let check_svg = if fill.l > 0.6 {
-                    CHECK_SVG_DARK
-                } else {
-                    CHECK_SVG_LIGHT
-                };
                 this.child(
                     div()
                         .id(("task-checkbox", source_start.unwrap_or(ix)))
@@ -2977,11 +2971,13 @@ impl BlockNode {
                                 .refine_style(style.task_checkbox())
                                 .when(checked, |this| {
                                     this.bg(fill).border_color(fill).child(
-                                        img(Arc::new(Image::from_bytes(
-                                            ImageFormat::Svg,
-                                            check_svg.to_vec(),
-                                        )))
-                                        .size_full(),
+                                        svg().data(CHECK_SVG).size_full().text_color(
+                                            if fill.l > 0.6 {
+                                                gpui::black()
+                                            } else {
+                                                gpui::white()
+                                            },
+                                        ),
                                     )
                                 }),
                         ),
