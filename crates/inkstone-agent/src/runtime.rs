@@ -179,7 +179,7 @@ impl AgentRun {
                     request.snapshot,
                 )?;
                 host.source_prefix = format!("{}-", request.id);
-                host.web = crate::web::WebTools::new(crate::web::resolve_key(
+                let mut web = crate::web::WebTools::new(crate::web::resolve_key(
                     &request.web_key, &request.config, &request.key,
                 ));
                 let mut history = request.history;
@@ -196,6 +196,7 @@ impl AgentRun {
                     &provider,
                     &request.config,
                     &mut host,
+                    &mut web,
                     history,
                     &cancel,
                     &mut |event| send(&sender, &cancel, event),
@@ -242,6 +243,7 @@ pub async fn execute(
     provider: &dyn ModelProvider,
     config: &ModelConfig,
     host: &mut ToolHost,
+    web: &mut crate::web::WebTools,
     history: Vec<Value>,
     cancel: &Cancel,
     emit: &mut (dyn FnMut(AgentEvent) -> EmitFuture + Send),
@@ -314,7 +316,11 @@ pub async fn execute(
                 bail!("重复调用未取得进展，已停止；可调整任务后继续");
             }
             emit(AgentEvent::State(RunState::Reading)).await?;
-            let result = match host.call_async(&call.name, args, cancel).await {
+            let outcome = match call.name.as_str() {
+                "search_web" | "read_webpage" => web.call(&call.name, args, cancel).await,
+                _ => host.call(&call.name, args),
+            };
+            let result = match outcome {
                 Ok(value) => value,
                 Err(error) => json!({"error":error.to_string()}),
             };
@@ -755,6 +761,7 @@ mod tests {
                 &fake,
                 &config,
                 &mut host,
+                &mut Default::default(),
                 history,
                 &Cancel::default(),
                 &mut |_| Box::pin(std::future::ready(Ok(()))),
@@ -789,7 +796,7 @@ mod tests {
             "200 OK",
             r##"{"title":"Public article","content":"# Public content"}"##,
         );
-        host.web = crate::web::tests::mock(url);
+        let mut web = crate::web::tests::mock(url);
         let fake = Fake(std::sync::Mutex::new(vec![
             call("read_webpage", json!({"url":"https://example.com/article"})),
             call(
@@ -807,6 +814,7 @@ mod tests {
                 &fake,
                 &ModelConfig::default(),
                 &mut host,
+                &mut web,
                 vec![],
                 &Cancel::default(),
                 &mut |event| {
@@ -858,6 +866,7 @@ mod tests {
                 &fake,
                 &ModelConfig::default(),
                 &mut host,
+                &mut Default::default(),
                 vec![],
                 &Cancel::default(),
                 &mut |event| {

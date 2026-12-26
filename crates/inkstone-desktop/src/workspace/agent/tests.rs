@@ -31,7 +31,7 @@ fn inline_citation_selects_evidence_after_loading_note(cx: &mut TestAppContext) 
     let source = Source {
         id: "S123-1".into(),
         path: "b.md".into(),
-        hash: inkstone_agent::tools::hash(text),
+        hash: inkstone_tools::hash(text),
         range: 9..15,
         parsed_pdf: false,
         unsaved: false,

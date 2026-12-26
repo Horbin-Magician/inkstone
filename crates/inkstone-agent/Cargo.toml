@@ -7,10 +7,9 @@ publish.workspace = true
 
 [dependencies]
 inkstone-core.workspace = true
-lopdf = { version = "=0.47.0", default-features = false }
+inkstone-tools.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 anyhow.workspace = true
 reqwest = { workspace = true, features = ["json", "stream"] }
 tokio.workspace = true

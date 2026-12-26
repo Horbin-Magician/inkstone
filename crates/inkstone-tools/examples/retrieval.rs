@@ -1,6 +1,6 @@
-//! Reproducible synthetic Agent retrieval benchmark; never opens a user's vault.
-use inkstone_agent::{Scope, ToolHost};
+//! Reproducible synthetic notebook retrieval benchmark; never opens a user's vault.
 use inkstone_core::vault::Vault;
+use inkstone_tools::{Scope, ToolHost};
 use serde_json::json;
 use std::time::Instant;
 fn main() -> anyhow::Result<()> {

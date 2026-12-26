@@ -56,7 +56,7 @@ impl SourceAnchor {
             && match &self.target {
                 AnchorTarget::Text { bytes, digest } => text
                     .get(bytes.clone())
-                    .is_some_and(|quote| inkstone_agent::tools::hash(quote) == *digest),
+                    .is_some_and(|quote| inkstone_tools::hash(quote) == *digest),
                 AnchorTarget::Area(_) => true,
             }
     }
@@ -118,7 +118,7 @@ impl Excerpt {
                 "inkstone={}-{}-{}",
                 mark.bytes.start,
                 mark.bytes.end,
-                inkstone_agent::tools::hash(&mark.quote)
+                inkstone_tools::hash(&mark.quote)
             ),
         };
         let source = format!("{link}#page={page}&{fragment})");

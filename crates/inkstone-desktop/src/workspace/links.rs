@@ -43,8 +43,7 @@ impl Workspace {
             JumpTarget::Offset(offset) => pane.update(cx, |p, cx| p.jump(*offset, window, cx)),
             JumpTarget::Citation { range, hash } => {
                 let text = pane.read(cx).editor.read(cx).value();
-                if text.get(range.clone()).is_some() && &inkstone_agent::tools::hash(&text) == hash
-                {
+                if text.get(range.clone()).is_some() && &inkstone_tools::hash(&text) == hash {
                     pane.update(cx, |p, cx| {
                         p.reading = false;
                         p.jump(range.start, window, cx);

@@ -3545,11 +3545,10 @@ dependencies = [
  "anyhow",
  "futures-util",
  "inkstone-core",
- "lopdf",
+ "inkstone-tools",
  "reqwest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
  "tiktoken-rs",
  "tokio",
@@ -3602,6 +3601,7 @@ dependencies = [
  "inkstone-agent",
  "inkstone-core",
  "inkstone-pdf",
+ "inkstone-tools",
  "lsp-types",
  "markdown",
  "notify",
@@ -3644,6 +3644,19 @@ dependencies = [
  "similar",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "inkstone-tools"
+version = "0.7.2"
+dependencies = [
+ "anyhow",
+ "inkstone-core",
+ "lopdf",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]

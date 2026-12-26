@@ -1141,7 +1141,7 @@ mod tests {
             .update(&mut visual, |r, _, cx| {
                 let href = format!(
                     "paper.pdf#page=2&inkstone=0-8-{}",
-                    inkstone_agent::tools::hash("INKSTONE")
+                    inkstone_tools::hash("INKSTONE")
                 );
                 r.show_excerpt(SourceAnchor::parse(&href).unwrap());
                 cx.notify();
