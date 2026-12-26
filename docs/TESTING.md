@@ -4,6 +4,18 @@
 
 笔记标签已于 2026-11-28 移除。下文有关标签索引、筛选和合并的批次记录仅供追溯。当前回归验证旧笔记的正文搜索、普通 YAML 属性读取，以及旧工作区的侧栏恢复。
 
+## 本机 MCP 与修改审阅（2026-12-26）
+
+在 Apple Silicon macOS 上使用合成笔记、临时客户端配置和仓库锁定的工具链。源码基于 `53ebf81`。没有调用模型或改动真实客户端配置。
+
+- `cargo fmt --all --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`git diff --check` 通过。
+- `cargo test --locked --workspace` 通过 1,046 项，默认忽略 27 项。计数排除了 core 子进程重复报告的一项。另按 CI 过滤条件运行 PDFium 阅读器和论文导入测试，13 项全部通过。其余忽略项涉及性能、容量、外部论文和网络服务。
+- `cargo test --locked -p inkstone-mcp --all-targets` 单独通过。stdio 子进程覆盖离线工具发现、未共享、拒绝、允许、请求期间断开及不重发。桌面端 `workspace::sharing::` 用真实本机连接和 GPUI 测试窗口检查授权、选区隔离、提案、接受、撤销及撤销授权。
+- 额外在源码临时副本中使用 GPUI 测试窗口、打包后的适配器和 Codex CLI 0.177.4 的 app-server 进行联调。Codex 发现 13 个工具，未共享时调用失败。允许连接后只能读取所选中文字，读取第二篇笔记被拒。通过 `propose_replacements` 提交后查询到 `pending`，点击应用后查询到 `in_editor`。再次读取仍得到原快照。桌面撤销后正文恢复，磁盘未变化，停止共享后旧连接不可读。Claude Code 2.1.346 的项目级登记和 `claude mcp get inkstone` 连接检查通过。
+- 打包脚本测试 12 项通过。macOS 调试应用包通过本地签名验证，在隔离笔记库启动并绘制首帧。默认没有创建 MCP 端点或旧模型设置。Windows x64 适配器通过 `cargo clippy --locked -p inkstone-mcp --all-targets --target x86_64-pc-windows-msvc -- -D warnings`。
+
+尚未在 Windows 实机运行桌面或命名管道，未验证真实模型生成的提案、Claude Code 的完整修改流程或正式发行签名与公证。
+
 ## 全项目审核进度（2026-10-18，进行中）
 
 本轮保留功能、视觉风格和主要布局，按可复现问题分步修改。当前仍为分批审核，
