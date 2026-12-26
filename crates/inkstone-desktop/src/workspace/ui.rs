@@ -837,6 +837,7 @@ pub(super) fn icon(name: &str) -> Icon {
         "check-square" => {
             Some("M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-8M9 11l3 3L22 4")
         }
+        "plug" => Some("M8 3v5M16 3v5M5 8h14M6 8v4a6 6 0 0 0 12 0V8M12 18v3"),
         "square-pen" => Some(
             "M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M16 3l5 5M9 15l1-5L18 2l4 4-8 8z",
         ),
@@ -2630,6 +2631,18 @@ impl Render for Workspace {
                             )
                         })
                         .child(div().flex_shrink_0().px_1().child(count))
+                        .when_some(self.sharing.status_label(), |bar, label| {
+                            bar.child(
+                                Button::new("status-sharing")
+                                    .ghost()
+                                    .compact()
+                                    .label(label)
+                                    .icon(icon("plug").size(px(15.)))
+                                    .text_color(colors.accent)
+                                    .tooltip("管理 MCP 连接和共享范围")
+                                    .on_click(cx.listener(|this, _, _, cx| this.open_reviews(cx))),
+                            )
+                        })
                         .when(self.settings_save.error().is_some(), |bar| {
                             bar.child(
                                 Button::new("retry-workspace-save")

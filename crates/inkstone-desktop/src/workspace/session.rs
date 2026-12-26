@@ -110,6 +110,7 @@ impl Workspace {
         let ui = ui::UiState::new(window, cx);
         Self {
             reviews: Default::default(),
+            sharing: sharing::State::new(window, cx),
             updates: Default::default(),
             activity_trace: activity_trace::ActivityTrace::from_env(),
             settings_save: Default::default(),
@@ -264,6 +265,8 @@ impl Workspace {
         self.ui.tree_active = None;
         self.background_tasks.reset();
         self.ui.pdf_download_notice = false;
+        // Revoke before loading, including if the switch subsequently fails.
+        self.sharing = sharing::State::new(window, cx);
         self.generation += 1;
         // Pending navigation belongs to the old vault, even if the new one has
         // the same relative paths or the load eventually fails.

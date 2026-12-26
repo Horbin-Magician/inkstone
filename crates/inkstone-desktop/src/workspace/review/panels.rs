@@ -431,6 +431,7 @@ impl Workspace {
                     )
                     .child(
                         Button::new(("review-accept", i))
+                            .debug_selector(move || format!("review-accept-{i}"))
                             .primary()
                             .small()
                             .icon(icon("check"))
@@ -466,9 +467,11 @@ impl Workspace {
             .px_3()
             .py_3()
             .gap_3()
+            .child(self.sharing_panel(cx))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .flex_shrink_0()
                     .items_center()
                     .gap_2()

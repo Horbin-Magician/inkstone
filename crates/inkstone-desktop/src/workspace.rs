@@ -26,6 +26,7 @@ mod search;
 mod session;
 mod settings_save;
 mod settings_ui;
+mod sharing;
 pub(crate) mod star_picker;
 mod tabs;
 #[cfg(test)]
@@ -150,6 +151,7 @@ enum JumpTarget {
 pub struct Workspace {
     background_tasks: background_tasks::Queue,
     reviews: review::State,
+    sharing: sharing::State,
     updates: updates::State,
     activity_trace: Option<activity_trace::ActivityTrace>,
     settings_save: settings_save::State,
@@ -208,13 +210,7 @@ pub struct Workspace {
 }
 #[cfg(not(test))]
 fn app_dir() -> PathBuf {
-    #[cfg(windows)]
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    #[cfg(not(windows))]
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
-    base.unwrap_or_else(std::env::temp_dir).join("Inkstone")
+    inkstone_mcp::app_dir().unwrap_or_else(|| std::env::temp_dir().join("Inkstone"))
 }
 #[cfg(test)]
 fn app_dir() -> PathBuf {

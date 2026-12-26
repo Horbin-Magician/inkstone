@@ -74,6 +74,75 @@ impl State {
         self.error = "引用来源已变化，已打开当前版本，未沿用旧位置。".into();
     }
 
+    pub(super) fn stage(
+        &mut self,
+        id: String,
+        client: String,
+        changes: ChangeSet,
+        sources: Vec<Source>,
+        previews: Vec<String>,
+    ) -> Result<(), String> {
+        if self.persistence_error || self.root.is_none() {
+            return Err("审阅记录暂不可用，请检查墨砚中的提示".into());
+        }
+        // In particular, never supersede a checkpoint authorizing a disk write.
+        if self.busy() {
+            return Err("正在应用已有提案，请稍后提交".into());
+        }
+        let mut files = 0;
+        let mut bytes = 0;
+        for change in self
+            .proposals
+            .iter()
+            .flat_map(|p| &p.changes.changes)
+            .chain(&changes.changes)
+        {
+            files += 1;
+            bytes += change.before.as_ref().map_or(0, String::len) + change.after.len();
+        }
+        if files > 200 || bytes > 64 * 1024 * 1024 {
+            return Err("审阅列表已满，请先在墨砚处理并清除已完成的提案".into());
+        }
+        if self
+            .proposals
+            .iter()
+            .filter(|p| p.status == Status::Pending)
+            .flat_map(|p| &p.changes.changes)
+            .any(|pending| changes.changes.iter().any(|c| c.path == pending.path))
+        {
+            return Err("目标已有待审阅提案，请先在墨砚中处理".into());
+        }
+        self.proposals.push(Arc::new(Proposal {
+            id,
+            client,
+            changes,
+            sources,
+            previews,
+            status: Status::Pending,
+            report: None,
+        }));
+        self.scroll.set_offset(Point::default());
+        self.persist();
+        Ok(())
+    }
+
+    pub(super) fn status(&self, id: &str) -> inkstone_mcp::Reply {
+        let item = self
+            .proposals
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or("未找到提案，可能已清除")?;
+        let written = item.report.as_ref().map(|r| {
+            r.files
+                .iter()
+                .filter(|(_, s)| matches!(s, ApplyStatus::Written { .. }))
+                .count()
+        });
+        Ok(
+            serde_json::json!({"proposal_id":id,"status":item.status,"files":item.changes.changes.len(),"written":written}),
+        )
+    }
+
     fn matches(&self, workspace: &Workspace) -> bool {
         self.generation == workspace.generation
             && self.root.as_ref() == workspace.vault.as_ref().map(|v| &v.root)
@@ -125,11 +194,13 @@ impl Workspace {
         self.ui.prefs.right_open = true;
         self.ui.focus_mode = false;
         self.ui.right_mode = 5;
+        self.reviews.scroll.set_offset(Point::default());
         cx.notify();
     }
 
     pub(super) fn poll_reviews(&mut self, cx: &mut Context<Self>) {
         if !self.reviews.matches(self) {
+            self.sharing.stop();
             let root = self.vault.as_ref().map(|v| v.root.clone());
             self.reviews.switch_vault(root, self.generation);
             cx.notify();

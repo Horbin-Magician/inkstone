@@ -15,6 +15,7 @@ base64 = "=0.22.1"
 async-channel = "=2.5.0"
 pdfium-render.workspace = true
 inkstone-pdf.workspace = true
+inkstone-mcp.workspace = true
 inkstone-tools = { workspace = true, features = ["notebook"] }
 inkstone-core = { workspace = true, features = ["graphics"] }
 gpui.workspace = true
@@ -48,6 +49,7 @@ raw-window-handle = "=0.6.2"
 windows-sys = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+tokio.workspace = true
 gpui-base = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
 ropey.workspace = true

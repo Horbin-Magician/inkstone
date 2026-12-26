@@ -35,7 +35,7 @@ fn source_jump_selects_evidence_after_loading_note(cx: &mut TestAppContext) {
         hash: inkstone_tools::hash(text),
         range: 9..15,
         parsed_pdf: false,
-        unsaved: false,
+        from_editor: false,
     };
     let handle = cx.add_window(Workspace::new);
     handle
