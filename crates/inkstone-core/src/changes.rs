@@ -1,82 +1,48 @@
-//! Reviewed, conditional changes. No model output is an authorization to write.
+//! Conditional writes against exact snapshots.
 use crate::vault::Vault;
-use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Change {
     pub path: PathBuf,
     /// None means create exclusively; Some is the exact reviewed baseline.
     pub before: Option<String>,
     pub after: String,
-    pub reason: String,
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default)]
 pub struct ChangeSet {
     pub changes: Vec<Change>,
-    pub sources: Vec<String>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub enum ApplyStatus {
-    Written { recovery: PathBuf },
-    Failed(String),
+    Written,
+    Conflict,
+    Failed,
     NotExecuted,
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default)]
 pub struct ApplyReport {
     pub files: Vec<(PathBuf, ApplyStatus)>,
 }
-impl Change {
-    pub fn unified_diff(&self) -> String {
-        similar::TextDiff::configure()
-            .timeout(std::time::Duration::from_millis(50))
-            .diff_lines(self.before.as_deref().unwrap_or_default(), &self.after)
-            .unified_diff()
-            .context_radius(2)
-            .header("修改前", "修改后")
-            .to_string()
-    }
-}
-
 impl ChangeSet {
-    /// Bounded display-only previews; application always uses the full reviewed text.
-    pub fn previews(&self) -> Vec<String> {
-        self.changes
-            .iter()
-            .map(|change| {
-                let diff = change.unified_diff();
-                let mut end = diff.len().min(128 * 1024);
-                while !diff.is_char_boundary(end) {
-                    end -= 1;
-                }
-                if end < diff.len() {
-                    format!("{}\n……差异预览已截断，完整修改仍保留。", &diff[..end])
-                } else {
-                    diff
-                }
-            })
-            .collect()
-    }
-
-    pub fn validate(&self, vault: &Vault) -> Result<(), String> {
+    /// Return the affected entry without exposing local filesystem details.
+    pub fn validate(&self, vault: &Vault) -> Result<(), (usize, ApplyStatus)> {
         if self.changes.is_empty() || self.changes.len() > 100 {
-            return Err("修改方案须包含 1–100 篇笔记".into());
+            return Err((0, ApplyStatus::Failed));
         }
         let mut paths = BTreeSet::new();
         let mut bytes = 0usize;
-        for change in &self.changes {
-            vault.path(&change.path).map_err(|e| e.to_string())?;
+        for (index, change) in self.changes.iter().enumerate() {
             let key = change.path.to_string_lossy().to_lowercase();
-            if !paths.insert(key) {
-                return Err("同一方案不能重复修改同一路径".into());
-            }
             bytes = bytes.saturating_add(change.after.len());
-            if bytes > 4 * 1024 * 1024 {
-                return Err("修改内容超过 4 MiB，请拆分任务".into());
+            if !paths.insert(key) || bytes > 4 * 1024 * 1024 {
+                return Err((index, ApplyStatus::Failed));
             }
-            let current = vault.read(&change.path).map_err(|e| e.to_string())?;
+            let current = vault
+                .read(&change.path)
+                .map_err(|_| (index, ApplyStatus::Failed))?;
             if current != change.before {
-                return Err(format!("{} 已变化，请重新生成预览", change.path.display()));
+                return Err((index, ApplyStatus::Conflict));
             }
         }
         Ok(())
@@ -91,9 +57,9 @@ impl ChangeSet {
                 .map(|c| (c.path.clone(), ApplyStatus::NotExecuted))
                 .collect(),
         };
-        if let Err(error) = self.validate(vault) {
-            if let Some(first) = report.files.first_mut() {
-                first.1 = ApplyStatus::Failed(error);
+        if let Err((index, failure)) = self.validate(vault) {
+            if let Some(entry) = report.files.get_mut(index) {
+                entry.1 = failure;
             }
             return report;
         }
@@ -106,13 +72,9 @@ impl ChangeSet {
                 None => vault.create(&change.path, &change.after),
             };
             match result {
-                Ok(receipt) => {
-                    *status = ApplyStatus::Written {
-                        recovery: receipt.recovery,
-                    }
-                }
-                Err(error) => {
-                    *status = ApplyStatus::Failed(error.to_string());
+                Ok(_) => *status = ApplyStatus::Written,
+                Err(_) => {
+                    *status = ApplyStatus::Failed;
                     break;
                 }
             }
@@ -135,7 +97,6 @@ mod tests {
             path: path.into(),
             before: None,
             after: "新内容😀".into(),
-            reason: "test".into(),
         }
     }
     #[test]
@@ -144,10 +105,10 @@ mod tests {
         vault.create("b.md".as_ref(), "existing").unwrap();
         let set = ChangeSet {
             changes: vec![create("a.md"), create("b.md")],
-            ..Default::default()
         };
         let report = set.apply(&vault, || false);
-        assert!(matches!(report.files[0].1, ApplyStatus::Failed(_)));
+        assert!(matches!(report.files[0].1, ApplyStatus::NotExecuted));
+        assert!(matches!(report.files[1].1, ApplyStatus::Conflict));
         assert_eq!(vault.read("a.md".as_ref()).unwrap(), None);
         assert_eq!(
             vault.read("b.md".as_ref()).unwrap().as_deref(),
@@ -159,10 +120,9 @@ mod tests {
         let (_dir, vault) = fixture();
         let set = ChangeSet {
             changes: vec![create("a.md"), create("b.md")],
-            ..Default::default()
         };
         let report = set.apply(&vault, || vault.read("a.md".as_ref()).unwrap().is_some());
-        assert!(matches!(report.files[0].1, ApplyStatus::Written { .. }));
+        assert!(matches!(report.files[0].1, ApplyStatus::Written));
         assert!(matches!(report.files[1].1, ApplyStatus::NotExecuted));
         assert!(set.validate(&vault).is_err());
     }
@@ -171,7 +131,6 @@ mod tests {
         let (_dir, vault) = fixture();
         let set = ChangeSet {
             changes: vec![create("a.md"), create("b.md"), create("c.md")],
-            ..Default::default()
         };
         let report = set.apply(&vault, || {
             if vault.read("a.md".as_ref()).unwrap().is_some() {
@@ -179,8 +138,8 @@ mod tests {
             }
             false
         });
-        assert!(matches!(report.files[0].1, ApplyStatus::Written { .. }));
-        assert!(matches!(report.files[1].1, ApplyStatus::Failed(_)));
+        assert!(matches!(report.files[0].1, ApplyStatus::Written));
+        assert!(matches!(report.files[1].1, ApplyStatus::Failed));
         assert!(matches!(report.files[2].1, ApplyStatus::NotExecuted));
         assert!(vault.read("c.md".as_ref()).unwrap().is_none());
     }
@@ -191,14 +150,7 @@ mod tests {
             vec![create("../escape.md")],
             vec![create("a.md"), create("A.md")],
         ] {
-            assert!(
-                ChangeSet {
-                    changes,
-                    ..Default::default()
-                }
-                .validate(&vault)
-                .is_err()
-            );
+            assert!(ChangeSet { changes }.validate(&vault).is_err());
         }
     }
 }

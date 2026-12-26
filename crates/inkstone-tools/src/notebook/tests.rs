@@ -2,7 +2,7 @@ use super::*;
 
 struct Client {
     session: ToolHost,
-    proposals: Vec<ChangeSet>,
+    batches: Vec<ChangeSet>,
 }
 
 fn fixture(
@@ -26,7 +26,7 @@ fn fixture(
     )?;
     Ok(Client {
         session: view.session("test".into()),
-        proposals: vec![],
+        batches: vec![],
     })
 }
 
@@ -34,11 +34,11 @@ impl Client {
     fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
         match self.session.execute(Call::parse(name, arguments)?)? {
             Outcome::Data(value) => Ok(value),
-            Outcome::Proposal { changes, .. } => {
-                self.proposals.push(changes);
+            Outcome::Apply(changes) => {
+                self.batches.push(changes);
                 Ok(Value::Null)
             }
-            _ => bail!("expected data or a proposal"),
+            _ => bail!("expected data or a batch"),
         }
     }
 }
@@ -71,7 +71,7 @@ fn pdf_tools_prefer_parsed_markdown_and_fall_back_to_the_original() {
     );
     assert!(
         host.call(
-            "propose_changes",
+            "apply_changes",
             json!({"changes":[{"path":pdf,"content":"new"}]})
         )
         .is_err()
@@ -162,7 +162,7 @@ fn pdf_reader_selection_never_loads_the_attachment_or_its_properties() {
     assert!(host.call("get_properties", json!({"path":pdf})).is_err());
     assert!(
         host.call(
-            "propose_changes",
+            "apply_changes",
             json!({"changes":[{"path":pdf,"content":"new"}]})
         )
         .is_err()
@@ -170,7 +170,7 @@ fn pdf_reader_selection_never_loads_the_attachment_or_its_properties() {
 }
 
 #[test]
-fn oversized_notes_are_skipped_before_decoding_and_cannot_be_proposed_as_new() {
+fn oversized_notes_are_skipped_before_decoding_and_cannot_be_created_as_new() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("vault");
     std::fs::create_dir(&root).unwrap();
@@ -189,9 +189,9 @@ fn oversized_notes_are_skipped_before_decoding_and_cannot_be_proposed_as_new() {
         host.session.view.index.note_paths(),
         [PathBuf::from("small.md")]
     );
-    let proposal = json!({"changes":[{"path": large, "content":"new"}]});
-    assert!(host.call("propose_changes", proposal).is_err());
-    assert!(host.proposals.is_empty());
+    let batch = json!({"changes":[{"path": large, "content":"new"}]});
+    assert!(host.call("apply_changes", batch).is_err());
+    assert!(host.batches.is_empty());
     std::fs::write(root.join(large), vec![b'a'; MAX_NOTE_BYTES]).unwrap();
     assert_eq!(
         read_indexable_note(&vault, large).unwrap().unwrap().len(),
@@ -221,23 +221,23 @@ fn notes_scope_distinguishes_missing_and_empty_files_and_rechecks_creation() {
         ""
     );
     host.call(
-        "propose_changes",
+        "apply_changes",
         json!({"changes":[
             {"path":"new.md","content":"new note"},
             {"path":"empty.md","content":"updated empty note"}
         ]}),
     )
     .unwrap();
-    let proposal = &host.proposals[0];
-    assert_eq!(proposal.changes[0].before, None);
-    assert_eq!(proposal.changes[1].before.as_deref(), Some(""));
-    proposal.validate(&vault).unwrap();
+    let batch = &host.batches[0];
+    assert_eq!(batch.changes[0].before, None);
+    assert_eq!(batch.changes[1].before.as_deref(), Some(""));
+    batch.validate(&vault).unwrap();
     assert_eq!(vault.read(Path::new("new.md")).unwrap(), None);
     vault
         .create(Path::new("new.md"), "external content")
         .unwrap();
-    assert!(proposal.validate(&vault).is_err());
-    proposal.apply(&vault, || false);
+    assert!(batch.validate(&vault).is_err());
+    batch.apply(&vault, || false);
     assert_eq!(
         vault.read(Path::new("new.md")).unwrap().as_deref(),
         Some("external content")
@@ -248,7 +248,7 @@ fn notes_scope_distinguishes_missing_and_empty_files_and_rechecks_creation() {
     );
 }
 #[test]
-fn notes_scope_new_note_proposal_applies_without_overwriting_other_paths() {
+fn notes_scope_new_note_batch_applies_without_overwriting_other_paths() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("vault");
     std::fs::create_dir(&root).unwrap();
@@ -262,18 +262,18 @@ fn notes_scope_new_note_proposal_applies_without_overwriting_other_paths() {
     .unwrap();
     assert!(
         host.call(
-            "propose_changes",
+            "apply_changes",
             json!({"changes":[{"path":"other.md","content":"outside"}]})
         )
         .is_err()
     );
     host.call(
-        "propose_changes",
+        "apply_changes",
         json!({"changes":[{"path":"new.md","content":"new note"}]}),
     )
     .unwrap();
-    host.proposals[0].validate(&vault).unwrap();
-    host.proposals[0].apply(&vault, || false);
+    host.batches[0].validate(&vault).unwrap();
+    host.batches[0].apply(&vault, || false);
     assert_eq!(
         vault.read(Path::new("new.md")).unwrap().as_deref(),
         Some("new note")
@@ -281,7 +281,7 @@ fn notes_scope_new_note_proposal_applies_without_overwriting_other_paths() {
     assert_eq!(vault.read(Path::new("other.md")).unwrap(), None);
 }
 #[test]
-fn create_note_only_proposes_new_paths_in_scope() {
+fn create_note_only_allows_new_paths_in_scope() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("vault");
     std::fs::create_dir(&root).unwrap();
@@ -294,22 +294,24 @@ fn create_note_only_proposes_new_paths_in_scope() {
         None,
     )
     .unwrap();
-    host.call("read_note", json!({"path":"计划/已有.md"}))
-        .unwrap();
+
     for path in ["计划/已有.md", "其他.md", "计划/私人/a.md", "计划/a.pdf"] {
         assert!(
-            host.call("propose_create", json!({"path":path,"content":"正文"}))
-                .is_err()
+            host.call(
+                "apply_changes",
+                json!({"changes":[{"path":path,"content":"正文"}]})
+            )
+            .is_err()
         );
     }
     let path = Path::new("计划/下周.md");
-    let args = json!({"path":path,"content":"# 下周"});
-    host.call("propose_create", args.clone()).unwrap();
+    let args = json!({"changes":[{"path":path,"content":"# 下周"}]});
+    host.call("apply_changes", args.clone()).unwrap();
 
-    assert_eq!(host.proposals.len(), 1);
-    assert_eq!(host.proposals[0].changes[0].before, None);
+    assert_eq!(host.batches.len(), 1);
+    assert_eq!(host.batches[0].changes[0].before, None);
     assert_eq!(vault.read(path).unwrap(), None);
-    host.proposals[0].apply(&vault, || false);
+    host.batches[0].apply(&vault, || false);
     assert_eq!(vault.read(path).unwrap().as_deref(), Some("# 下周"));
 }
 #[test]
@@ -350,7 +352,7 @@ fn reads_nested_notes_using_native_directory_entries() {
 }
 
 #[test]
-fn selection_cannot_read_surroundings_and_proposal_never_writes() {
+fn selection_cannot_read_surroundings_and_batch_never_writes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("vault");
     std::fs::create_dir(&root).unwrap();
@@ -372,11 +374,11 @@ fn selection_cannot_read_surroundings_and_proposal_never_writes() {
     assert_eq!(read["text"], "中文");
     assert_eq!(read["source"]["range"]["start"], 0);
     host.call(
-        "propose_changes",
-        json!({"changes":[{"path":"a.md","content":"修改","reason":"test"}]}),
+        "apply_changes",
+        json!({"changes":[{"path":"a.md","content":"修改"}]}),
     )
     .unwrap();
-    assert_eq!(host.proposals[0].changes[0].after, "secret修改tail");
+    assert_eq!(host.batches[0].changes[0].after, "secret修改tail");
     assert_eq!(
         vault.read(Path::new("a.md")).unwrap().unwrap(),
         "secret中文tail"
@@ -402,13 +404,13 @@ fn replacement_uses_only_unique_text_in_read_selection() {
         .call("read_note", json!({"path":"a.md","end":9}))
         .unwrap();
     let mut replace = |original: &str| {
-        host.call("propose_replacements",json!({"changes":[{"path":"a.md","source":read["source"]["id"],"original":original,"replacement":"新","reason":"test"}]}))
+        host.call("apply_replacements",json!({"changes":[{"path":"a.md","source":read["source"]["id"],"original":original,"replacement":"新"}]}))
     };
     for invalid in ["外", "丙", "乙", ""] {
         assert!(replace(invalid).is_err());
     }
     replace("甲乙").unwrap();
-    assert_eq!(host.proposals[0].changes[0].after, "外新乙丙外");
+    assert_eq!(host.batches[0].changes[0].after, "外新乙丙外");
     assert_eq!(
         host.session
             .view
@@ -429,11 +431,11 @@ fn partial_read_cannot_replace_full_note() {
     vault.create(Path::new("a.md"), &"a".repeat(13000)).unwrap();
     let mut host = fixture(vault, Scope::Vault, vec![], None).unwrap();
     host.call("read_note", json!({"path":"a.md"})).unwrap();
-    let proposal = json!({"changes":[{"path":"a.md","content":"new","reason":"test"}]});
-    assert!(host.call("propose_changes", proposal.clone()).is_err());
+    let batch = json!({"changes":[{"path":"a.md","content":"new"}]});
+    assert!(host.call("apply_changes", batch.clone()).is_err());
     host.call("read_note", json!({"path":"a.md","start":12000}))
         .unwrap();
-    assert!(host.call("propose_changes", proposal).is_ok());
+    assert!(host.call("apply_changes", batch).is_ok());
 }
 #[cfg(unix)]
 #[test]
@@ -463,7 +465,7 @@ fn catalog_and_decoder_disallow_approval_paths_and_malformed_calls() {
         ("read_note", json!({"path":"a.md","start":-1})),
         ("read_note", json!({"path":"a.md","scope":"vault"})),
         (
-            "propose_changes",
+            "apply_changes",
             json!({"changes":[{"path":"a.md","content":"","before":"fake"}]}),
         ),
     ] {
@@ -497,11 +499,11 @@ fn grants_reuse_only_matching_index_entries_and_never_share_receipts() {
     assert!(Arc::ptr_eq(&snapshot.index.notes[a], &cache.notes[a]));
     let mut one = Client {
         session: snapshot.session("one".into()),
-        proposals: vec![],
+        batches: vec![],
     };
     let mut two = Client {
         session: snapshot.session("two".into()),
-        proposals: vec![],
+        batches: vec![],
     };
     let links = one.call("get_links", json!({"path":a})).unwrap();
     assert_eq!(links, json!({"links":[],"backlinks":[]}));
@@ -517,8 +519,8 @@ fn grants_reuse_only_matching_index_entries_and_never_share_receipts() {
     );
     let read = one.call("read_note", json!({"path":a})).unwrap();
     let change = json!({"changes":[{"path":a,"content":"new"}]});
-    assert!(two.call("propose_changes", change.clone()).is_err());
-    assert!(one.call("propose_changes", change).is_ok());
+    assert!(two.call("apply_changes", change.clone()).is_err());
+    assert!(one.call("apply_changes", change).is_ok());
     let reveal = json!({"source":read["source"]["id"]});
     assert!(matches!(
         one.session
@@ -531,7 +533,7 @@ fn grants_reuse_only_matching_index_entries_and_never_share_receipts() {
             .is_err()
     );
     let hit = one.call("search_notes", json!({"query":"hello"})).unwrap();
-    assert!(one.call("propose_replacements",json!({"changes":[{"path":a,"original":"hello","replacement":"","reason":"test","source":hit["matches"][0]["source"]["id"]}]})).is_err());
+    assert!(one.call("apply_replacements",json!({"changes":[{"path":a,"original":"hello","replacement":"","source":hit["matches"][0]["source"]["id"]}]})).is_err());
 }
 
 #[test]

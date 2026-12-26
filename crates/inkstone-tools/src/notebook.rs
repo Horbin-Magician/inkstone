@@ -1,5 +1,5 @@
-//! Scoped notebook snapshots and edit proposals. Only the workspace may apply edits.
-mod proposals;
+//! Scoped notebook snapshots and conditional edits. Only the workspace may apply edits.
+mod edits;
 use crate::{
     Call,
     request::{Edit, Replacement},
@@ -136,7 +136,7 @@ fn read_pdf_text(path: &Path, cancel: &AtomicBool) -> Result<String> {
     Ok(text)
 }
 
-/// Full Markdown text stays on the desktop to reconstruct a proposal around
+/// Full Markdown text stays on the desktop to reconstruct an edit around
 /// the selection. The PDF reader supplies only its selected text.
 pub struct EditorSnapshot {
     pub path: PathBuf,
@@ -360,18 +360,13 @@ impl EditorSnapshot {
     }
 }
 
-/// Neither the full proposal nor internal citation anchors cross the IPC
+/// Neither the full edit nor internal citation anchors cross the IPC
 /// boundary. The desktop decides which actions are still admissible.
 pub enum Outcome {
     Data(Value),
     Open(PathBuf),
     Reveal(Source),
-    Proposal {
-        changes: ChangeSet,
-        sources: Vec<Source>,
-        previews: Vec<String>,
-    },
-    Status(String),
+    Apply(ChangeSet),
 }
 
 /// Read receipts and source ids are private to one client connection.
@@ -565,17 +560,11 @@ impl ToolHost {
                 view.check(&source.path)?;
                 return Ok(Outcome::Reveal(source.clone()));
             }
-            Call::Status(p) => return Ok(Outcome::Status(p.proposal_id)),
-            Call::Create(edit) => {
-                return self.propose(std::iter::once(edit), |edit| self.full_edit(edit, true));
-            }
             Call::Changes(batch) => {
-                return self.propose(batch.changes.into_iter(), |edit| {
-                    self.full_edit(edit, false)
-                });
+                return self.prepare(batch.changes.into_iter(), |edit| self.full_edit(edit));
             }
             Call::Replace(batch) => {
-                return self.propose(batch.changes.into_iter(), |edit| self.replace(edit));
+                return self.prepare(batch.changes.into_iter(), |edit| self.replace(edit));
             }
         };
         Ok(Outcome::Data(data))

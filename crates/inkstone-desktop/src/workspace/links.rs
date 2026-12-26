@@ -52,7 +52,8 @@ impl Workspace {
                         });
                     });
                 } else {
-                    self.reviews.stale_source();
+                    self.notifications
+                        .publish("引用来源已变化，已打开当前版本，未沿用旧位置。".into());
                 }
             }
         }

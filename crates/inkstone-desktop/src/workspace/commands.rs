@@ -142,7 +142,6 @@ commands! {
     Focus = 109, "切换专注模式", "";
     Capture = 110, "快速记录（时间命名的新笔记）", "";
     TableEditor = 111, "可视化编辑光标所在表格", "";
-    Reviews = 119, "打开修改审阅", "";
     McpSettings = 120, "打开 MCP 设置", "";
     NumberHeadings = 115, "切换当前文章标题自动编号", "";
     CleanupImages = 116, "清理未使用的图片（先预览）", "";
@@ -292,7 +291,6 @@ impl Workspace {
             return;
         };
         match command {
-            Cmd::Reviews => self.open_reviews(cx),
             Cmd::McpSettings => self.open_mcp_settings(window, cx),
             Cmd::NumberHeadings => self.toggle_heading_numbering(cx),
             Cmd::CleanupImages => self.open_unused_image_cleanup(window, cx),

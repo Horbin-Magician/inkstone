@@ -118,11 +118,10 @@ impl Workspace {
         show_toggle: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        const MODES: [(usize, &str, &str); 4] = [
+        const MODES: [(usize, &str, &str); 3] = [
             (0, "list", "大纲"),
             (1, "links", "链接"),
             (4, "inbox", "属性"),
-            (5, "square-pen", "修改审阅"),
         ];
         const BUTTON_WIDTH: f32 = 32.;
         const PADDING: f32 = 6.;
@@ -242,17 +241,6 @@ impl Workspace {
             .into_any_element()
     }
     pub(super) fn right_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        if self.ui.right_mode == 5 {
-            return div()
-                .id("workspace-right-panel")
-                .flex()
-                .flex_col()
-                .size_full()
-                .bg(self.bg())
-                .child(self.right_header(cx))
-                .child(self.reviews_panel(cx))
-                .into_any_element();
-        }
         let pane = self.current_pane();
         let outline_query = if self.ui.right_mode == 0 && self.ui.outline_filter_open {
             self.ui
@@ -1075,17 +1063,12 @@ mod outline_tests {
             assert!(visual.debug_bounds("right-mode-2").is_none());
             assert!(visual.debug_bounds("right-mode-3").is_none());
             assert!(visual.debug_bounds("right-mode-6").is_none());
-            let mut buttons: Vec<_> = [
-                "right-mode-0",
-                "right-mode-1",
-                "right-mode-4",
-                "right-mode-5",
-            ]
-            .into_iter()
-            .filter_map(|selector| visual.debug_bounds(selector))
-            .collect();
+            let mut buttons: Vec<_> = ["right-mode-0", "right-mode-1", "right-mode-4"]
+                .into_iter()
+                .filter_map(|selector| visual.debug_bounds(selector))
+                .collect();
             let more = visual.debug_bounds("right-mode-more");
-            assert_eq!(more.is_some(), buttons.len() < 4);
+            assert_eq!(more.is_some(), buttons.len() < 3);
             if !buttons.is_empty() {
                 assert!(visual.debug_bounds("right-mode-4").is_some());
             }
@@ -1103,7 +1086,7 @@ mod outline_tests {
                 assert!(pair[0].right() <= pair[1].left());
             }
             if width == 500. {
-                assert_eq!(buttons.len(), 4);
+                assert_eq!(buttons.len(), 3);
                 assert!(more.is_none());
             }
         }
@@ -1137,12 +1120,7 @@ mod outline_tests {
         let more = visual.debug_bounds("right-mode-more");
         let Some(more) = more else {
             // If every mode fits, verify direct activation instead.
-            for selector in [
-                "right-mode-0",
-                "right-mode-1",
-                "right-mode-4",
-                "right-mode-5",
-            ] {
+            for selector in ["right-mode-0", "right-mode-1", "right-mode-4"] {
                 assert!(visual.debug_bounds(selector).is_some());
             }
             let outline = visual.debug_bounds("right-mode-0").unwrap();
@@ -1157,7 +1135,6 @@ mod outline_tests {
             (0, "right-mode-0"),
             (1, "right-mode-1"),
             (4, "right-mode-4"),
-            (5, "right-mode-5"),
         ]
         .into_iter()
         .find(|(_, selector)| visual.debug_bounds(selector).is_none())

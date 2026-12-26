@@ -1,5 +1,5 @@
 //! The tool catalog and strict input decoding share the same definitions.
-//! No request can name a vault, change the grant, or approve an edit.
+//! No request can name a vault, change the grant or override a baseline.
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -63,14 +63,10 @@ tools! {
         "在墨砚中打开已共享的笔记或 PDF。仅在用户需要查看文件时使用。";
     Reveal(Citation) => "reveal_source", false,
         "在墨砚定位本连接的 read_note 或 search_notes 返回的 source.id。内容已经变化时只打开文件。";
-    Create(Edit) => "propose_create", false,
-        "提议新建一篇 Markdown 笔记。只能使用共享范围内不存在的相对路径。仅创建审阅提案。";
-    Replace(Batch<Replacement>) => "propose_replacements", false,
-        "提议局部替换。每篇使用 read_note 返回的 source.id 和此片段中唯一的非空原文。一组关联修改须一次提交，用户审阅后才应用。";
-    Changes(Batch<Edit>) => "propose_changes", false,
-        "提议整篇修改或新建。先完整读取已有目标，选区模式只提交选区的新内容。相互依赖的修改与新建须放入同一组，一篇一个条目。仅创建审阅提案。";
-    Status(ProposalId) => "get_proposal_status", true,
-        "查询本连接创建的提案状态。in_editor 表示用户已接受到编辑器，尚未保证落盘。";
+    Replace(Batch<Replacement>) => "apply_replacements", false,
+        "在客户端审阅确认后调用，直接替换共享 Markdown。每篇使用 read_note 返回的 source.id 和该片段中唯一的非空原文。单篇已打开笔记只更新编辑器，其余写入磁盘。";
+    Changes(Batch<Edit>) => "apply_changes", false,
+        "在客户端审阅确认后调用，直接新建或覆盖共享 Markdown。已有目标须先完整读取，选区只传选区新内容。每篇一个条目。单篇已打开笔记只更新编辑器，其余写入磁盘。";
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -122,16 +118,9 @@ pub struct Citation {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ProposalId {
-    pub proposal_id: String,
-}
-
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct Edit {
     pub path: PathBuf,
     pub content: String,
-    pub reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -141,7 +130,6 @@ pub struct Replacement {
     pub source: String,
     pub original: String,
     pub replacement: String,
-    pub reason: String,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]

@@ -1,4 +1,4 @@
-//! The stdio bridge uses only the typed catalog. File access and proposal
+//! The stdio bridge uses only the typed catalog. File access and edit
 //! generation are compiled into the desktop workspace.
 pub mod request;
 pub use request::{Call, Definition};

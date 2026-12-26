@@ -17,7 +17,6 @@ mod paper_tasks;
 mod pdf_parse;
 mod property_editor;
 mod ratings;
-mod review;
 mod right_sidebar;
 mod save_coordinator;
 mod save_state;
@@ -150,7 +149,6 @@ enum JumpTarget {
 
 pub struct Workspace {
     background_tasks: background_tasks::Queue,
-    reviews: review::State,
     sharing: sharing::State,
     updates: updates::State,
     activity_trace: Option<activity_trace::ActivityTrace>,
@@ -218,7 +216,6 @@ fn app_dir() -> PathBuf {
 }
 impl Workspace {
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.poll_reviews(cx);
         self.poll_update_progress(cx);
         let mut sync_paths = Vec::new();
         if let Some(receiver) = &self.watch_events {

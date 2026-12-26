@@ -66,7 +66,7 @@ async fn next(events: &mut Events) -> Event {
 }
 
 #[tokio::test]
-async fn stdio_discovers_offline_prompts_once_and_never_replays_a_proposal() {
+async fn stdio_discovers_offline_prompts_once_and_never_replays_a_write() {
     let dir = tempfile::tempdir().unwrap();
     let mut bridge = Client::start(dir.path());
     bridge.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
@@ -80,16 +80,21 @@ async fn stdio_discovers_offline_prompts_once_and_never_replays_a_proposal() {
     bridge.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
     let result = bridge.response(2);
     let tools = result["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 13);
+    assert_eq!(tools.len(), 11);
     assert!(
         tools
             .iter()
             .any(|t| t["name"] == "read_note" && t["annotations"]["readOnlyHint"] == true)
     );
+    for name in ["apply_changes", "apply_replacements"] {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        assert_eq!(tool["annotations"]["readOnlyHint"], false);
+        assert_eq!(tool["annotations"]["destructiveHint"], true);
+    }
     assert!(
         !tools
             .iter()
-            .any(|t| t["name"].as_str().unwrap().starts_with("apply"))
+            .any(|t| t["name"].as_str().unwrap().contains("propos"))
     );
     bridge.call(3, "get_context", json!({}));
     assert_eq!(bridge.response(3)["result"]["isError"], true);
@@ -145,13 +150,13 @@ async fn stdio_discovers_offline_prompts_once_and_never_replays_a_proposal() {
 
     bridge.call(
         7,
-        "propose_changes",
+        "apply_changes",
         json!({"changes":[{"path":"a.md","content":"新正文"}]}),
     );
     let Event::Request { call, reply, .. } = next(&mut events).await else {
         panic!()
     };
-    assert_eq!(call.name(), "propose_changes");
+    assert_eq!(call.name(), "apply_changes");
     disconnect.send(()).unwrap();
     assert!(matches!(next(&mut events).await, Event::Closed(_)));
     assert!(reply.is_closed());

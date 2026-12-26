@@ -11,7 +11,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod edits;
 mod panel;
+use inkstone_tools::Source;
 #[cfg(test)]
 mod tests;
 
@@ -60,7 +62,7 @@ struct Client {
     // A request temporarily moves the session to a background thread.
     host: Option<ToolHost>,
     prefix: String,
-    proposal_count: u64,
+    lifetime: Arc<()>,
 }
 
 struct Grant {
@@ -295,7 +297,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.poll_reviews(cx);
         if self.loading || self.sharing.status_label().is_some() {
             return;
         }
@@ -430,7 +431,7 @@ impl Workspace {
                         disconnect,
                         host: None,
                         prefix,
-                        proposal_count: 0,
+                        lifetime: Arc::new(()),
                     },
                 );
                 self.notifications
@@ -471,27 +472,52 @@ impl Workspace {
         });
         cx.spawn_in(window, async move |this, cx| {
             let (host, result) = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                // A stopped grant, a closed connection or a switched vault must
-                // discard even a tool that already finished in the background.
+            let Ok(Some((label, response))) = this.update_in(cx, |this, window, cx| {
                 if reply.is_closed()
                     || this.generation != generation
                     || this.sharing.revision != revision
                 {
-                    return;
+                    return None;
                 }
-                let Some(grant) = this.sharing.grant.as_mut() else {
-                    return;
-                };
-                let Some(client) = grant.clients.get_mut(&id) else {
-                    return;
-                };
+                let client = this.sharing.grant.as_mut()?.clients.get_mut(&id)?;
                 client.host = Some(host);
                 let label = client.name.clone();
-                let response =
-                    result.and_then(|outcome| this.deliver_shared_tool(id, outcome, window, cx));
-                if let Some(grant) = this.sharing.grant.as_mut() {
-                    let state = if response.is_ok() { "完成" } else { "失败" };
+                let lifetime = Arc::downgrade(&client.lifetime);
+                let response = result.and_then(|outcome| match outcome {
+                    Outcome::Apply(changes) => {
+                        this.apply_shared_changes(changes, lifetime, window, cx)
+                    }
+                    Outcome::Data(data) => Ok(Task::ready(Ok(data))),
+                    Outcome::Open(_) | Outcome::Reveal(_) if this.modal_is_open() => {
+                        Err("请先关闭墨砚中的对话框".into())
+                    }
+                    Outcome::Open(path) => {
+                        this.open_note(path, window, cx);
+                        Ok(Task::ready(Ok(json!({"status":"opening"}))))
+                    }
+                    Outcome::Reveal(source) => {
+                        this.reveal_source(source, window, cx);
+                        Ok(Task::ready(Ok(json!({"status":"opening"}))))
+                    }
+                });
+                Some((label, response))
+            }) else {
+                return;
+            };
+            let response = match response {
+                Ok(task) => task.await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.generation == generation
+                    && this.sharing.revision == revision
+                    && let Some(grant) = this.sharing.grant.as_mut()
+                {
+                    let state = match &response {
+                        Ok(data) if data["status"] == "incomplete" => "未全部写入",
+                        Ok(_) => "完成",
+                        Err(_) => "失败",
+                    };
                     grant
                         .recent
                         .push_front(format!("{label} · {name} · {state}"));
@@ -504,61 +530,31 @@ impl Workspace {
         .detach();
     }
 
-    fn deliver_shared_tool(
+    pub(super) fn reveal_source(
         &mut self,
-        id: u64,
-        outcome: Outcome,
+        source: Source,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Reply {
-        let client = self
-            .sharing
-            .grant
-            .as_mut()
-            .and_then(|g| g.clients.get_mut(&id))
-            .ok_or("连接已关闭")?;
-        match outcome {
-            Outcome::Data(data) => Ok(data),
-            Outcome::Open(path) => {
-                if self.modal_is_open() {
-                    return Err("请先关闭墨砚中的对话框".into());
-                }
-                self.open_note(path, window, cx);
-                Ok(json!({"status":"opening"}))
-            }
-            Outcome::Reveal(source) => {
-                if self.modal_is_open() {
-                    return Err("请先关闭墨砚中的对话框".into());
-                }
-                self.reveal_source(source, window, cx);
-                Ok(json!({"status":"opening"}))
-            }
-            Outcome::Proposal {
-                changes,
-                sources,
-                previews,
-            } => {
-                client.proposal_count += 1;
-                let proposal_id = format!("{}-{}", client.prefix, client.proposal_count);
-                let files = changes.changes.len();
-                self.reviews.stage(
-                    proposal_id.clone(),
-                    client.name.clone(),
-                    changes,
-                    sources,
-                    previews,
-                )?;
-                self.notifications.publish(format!(
-                    "收到 {files} 篇笔记的修改提案，请在右侧栏「修改审阅」中查看。"
-                ));
-                Ok(json!({"proposal_id":proposal_id,"status":"pending","files":files}))
-            }
-            Outcome::Status(proposal_id) => {
-                if !proposal_id.starts_with(&format!("{}-", client.prefix)) {
-                    return Err("只能查询本连接的提案".into());
-                }
-                self.reviews.status(&proposal_id)
-            }
+    ) {
+        if is_pdf(&source.path) && !source.parsed_pdf {
+            self.pending_jump = None;
+            self.open_note(source.path, window, cx);
+            return;
         }
+        let path = if source.parsed_pdf {
+            inkstone_core::properties::parsed_markdown(&source.path)
+        } else {
+            source.path
+        };
+        self.pending_jump = Some((
+            path.clone(),
+            JumpTarget::Citation {
+                range: source.range,
+                hash: source.hash,
+            },
+        ));
+        self.open_note(path, window, cx);
+        self.apply_jump(window, cx);
+        cx.notify();
     }
 }

@@ -13,7 +13,6 @@ impl Workspace {
         self.command_open
             || self.ui.quick_open
             || self.ui.settings
-            || self.reviews.dialog.is_some()
             || self.ui.trash_open
             || self.ui.link_update.is_some()
     }
@@ -52,14 +51,13 @@ impl Workspace {
     pub(super) fn modal(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let recovery = self.recovery_hub_is_open() || self.ui.history.is_some();
         let picker = self.command_open || self.ui.quick_open;
-        let review = self.reviews.dialog.is_some();
         let diagram = self
             .ui
             .diagram_preview
             .as_ref()
             .filter(|_| !self.panel_is_open());
         let tasks = self.ui.background_tasks_open && !self.panel_is_open() && diagram.is_none();
-        let centered = tasks || self.ui.settings || review || diagram.is_some();
+        let centered = tasks || self.ui.settings || diagram.is_some();
         let top = px(if recovery { 48. } else { 100. })
             .min(window.viewport_size().height * if picker { 0.12 } else { 0.15 })
             .max(px(16.));
@@ -129,7 +127,7 @@ impl Workspace {
             .flex_col()
             .w(px(if self.ui.settings { 900. } else { 580. }))
             .when(self.recovery_hub_is_open(), |s| s.w(px(1000.)))
-            .when(self.ui.history.is_some() || review, |s| s.w(px(1080.)))
+            .when(self.ui.history.is_some(), |s| s.w(px(1080.)))
             .when(self.ui.conflict_review.is_some(), |s| s.w(px(900.)))
             .when(picker, |s| s.w(px(700.)))
             .max_w((window.viewport_size().width - px(32.)).max(px(280.)))
@@ -237,8 +235,6 @@ impl Workspace {
                                 "设置"
                             } else if diagram.is_some() {
                                 "Mermaid 图表"
-                            } else if review {
-                                "审阅完整修改"
                             } else if self.ui.conflict_review.is_some() {
                                 "比较并处理外部修改"
                             } else if self.ui.attachment_manager.is_some() {
@@ -371,7 +367,6 @@ impl Workspace {
             .when(self.ui.bulk_edit.is_some(), |s| {
                 s.child(self.bulk_edit_panel(cx))
             })
-            .when(review, |s| s.child(self.proposal_review_panel(cx)))
             .when(self.ui.table_editor.is_some(), |s| {
                 s.child(self.table_editor_panel(cx))
             })

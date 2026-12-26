@@ -1447,7 +1447,6 @@ impl Workspace {
 
     pub(super) fn close_review_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ui.diagram_preview = None;
-        self.reviews.dialog = None;
         self.ui.background_tasks_open = false;
         self.ui.trash_open = false;
         self.ui.history = None;

@@ -65,8 +65,7 @@ fn focused_split_never_silently_expands_a_selection(cx: &mut TestAppContext) {
             w.focus_secondary(cx);
             let editor = w.views.split.as_ref().unwrap().pane.read(cx).editor.clone();
             editor.update(cx, |s, cx| s.set_selected_range(0..6, cx));
-            w.execute_command(119, window, cx);
-            assert_eq!(w.ui.right_mode, 5);
+
             let target = w.sharing_target(cx).unwrap();
             let snapshot = w
                 .sharing_request(Some(&target), window, cx)
@@ -125,7 +124,9 @@ fn drive<T>(
 }
 
 #[gpui::test]
-fn local_client_requires_consent_and_cannot_apply_its_own_proposal(cx: &mut TestAppContext) {
+fn local_client_requires_consent_and_applies_only_to_the_granted_selection(
+    cx: &mut TestAppContext,
+) {
     // The real socket thread wakes the foreground executor.
     cx.background_executor.allow_parking();
     cx.update(gpui_kit::init);
@@ -195,7 +196,6 @@ fn local_client_requires_consent_and_cannot_apply_its_own_proposal(cx: &mut Test
     handle
         .update(&mut visual, |w, window, cx| {
             w.close_overlays(window, cx);
-            w.execute_command(119, window, cx);
         })
         .unwrap();
     visual.update(|window, cx| window.draw(cx).clear(cx));
@@ -210,27 +210,14 @@ fn local_client_requires_consent_and_cannot_apply_its_own_proposal(cx: &mut Test
     assert!(request(&mut visual, "read_note", json!({"path":"b.md"})).is_err());
     let read = request(&mut visual, "read_note", json!({"path":"a.md"})).unwrap();
     assert_eq!(read["text"], "中文");
-    let change = json!({"changes":[{"path":"a.md","source":read["source"]["id"],"original":"中文","replacement":"测试","reason":"修订"}]});
-    let proposal = request(&mut visual, "propose_replacements", change.clone()).unwrap();
-    assert_eq!(proposal["status"], "pending");
-    assert!(request(&mut visual, "propose_replacements", change).is_err());
+    let change = json!({"changes":[{"path":"a.md","source":read["source"]["id"],"original":"中文","replacement":"测试"}]});
+    let info = request(&mut visual, "apply_replacements", change.clone()).unwrap();
+    assert_eq!(info, json!({"status":"in_editor"}));
+    assert!(request(&mut visual, "apply_replacements", change).is_err());
     assert_eq!(
         vault.read("a.md".as_ref()).unwrap().as_deref(),
         Some(original)
     );
-    handle
-        .update(&mut visual, |_, _, cx| {
-            assert_eq!(editor.read(cx).value().as_ref(), original)
-        })
-        .unwrap();
-    click(&mut visual, "review-accept-0");
-    let info = request(
-        &mut visual,
-        "get_proposal_status",
-        json!({"proposal_id":proposal["proposal_id"]}),
-    )
-    .unwrap();
-    assert_eq!(info["status"], "in_editor");
     let frozen = request(&mut visual, "read_note", json!({"path":"a.md"})).unwrap();
     assert_eq!(frozen["text"], "中文");
     handle
@@ -305,4 +292,103 @@ fn cancelling_preparation_and_switching_vaults_revoke_the_grant(cx: &mut TestApp
         })
         .unwrap();
     assert!(!endpoint.exists());
+}
+
+#[gpui::test]
+fn source_jump_selects_evidence_after_loading_note(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("notes");
+    std::fs::create_dir(&root).unwrap();
+    let vault = Vault::open(&root, dir.path().join("history")).unwrap();
+    let text = "前文。证据。";
+    vault.create("b.md".as_ref(), text).unwrap();
+    let source = Source {
+        id: "S123-1".into(),
+        path: "b.md".into(),
+        hash: inkstone_tools::hash(text),
+        range: 9..15,
+        parsed_pdf: false,
+        from_editor: false,
+    };
+    let handle = cx.add_window(Workspace::new);
+    handle
+        .update(cx, |w, window, cx| {
+            w.startup_pending = false;
+            w.vault = Some(vault);
+
+            w.add_tab("a.md".into(), Some("A".into()), false, window, cx);
+            w.reveal_source(source.clone(), window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    handle
+        .update(cx, |w, window, cx| {
+            let pane = w.current_pane().unwrap();
+            assert_eq!(pane.read(cx).current_path, source.path);
+            let editor = pane.read(cx).editor.clone();
+            assert_eq!(editor.read(cx).selected_range(), source.range);
+            editor.update(cx, |s, cx| s.replace_all("新的版本", window, cx));
+            w.reveal_source(source, window, cx);
+            assert_ne!(editor.read(cx).selected_range(), 9..15);
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+async fn disk_writes_report_conflicts_and_respect_disconnect(cx: &mut TestAppContext) {
+    use inkstone_core::changes::{Change, ChangeSet};
+    cx.update(gpui_kit::init);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("notes");
+    std::fs::create_dir(&root).unwrap();
+    let vault = Vault::open(&root, dir.path().join("history")).unwrap();
+    vault.create("b.md".as_ref(), "user").unwrap();
+    let handle = cx.add_window(Workspace::new);
+    handle
+        .update(cx, |w, _, _| {
+            w.startup_pending = false;
+            w.vault = Some(vault.clone());
+        })
+        .unwrap();
+    let client = Arc::new(());
+    let apply = |cx: &mut TestAppContext, before: &str, lifetime| {
+        let changes = ChangeSet {
+            changes: vec![
+                Change {
+                    path: "a.md".into(),
+                    before: None,
+                    after: "created".into(),
+                },
+                Change {
+                    path: "b.md".into(),
+                    before: Some(before.into()),
+                    after: "edited".into(),
+                },
+            ],
+        };
+        handle
+            .update(cx, |w, window, cx| {
+                w.apply_shared_changes(changes, lifetime, window, cx)
+                    .unwrap()
+            })
+            .unwrap()
+    };
+    let info = apply(cx, "old", Arc::downgrade(&client)).await.unwrap();
+    assert_eq!(
+        info,
+        json!({"status":"incomplete","files":[{"path":"a.md","status":"not_executed"},{"path":"b.md","status":"conflict"}]})
+    );
+    let stopped = apply(cx, "user", std::sync::Weak::new()).await.unwrap();
+    assert_eq!(stopped["files"][0]["status"], "not_executed");
+    assert_eq!(vault.read("a.md".as_ref()).unwrap(), None);
+    let info = apply(cx, "user", Arc::downgrade(&client)).await.unwrap();
+    assert_eq!(
+        info,
+        json!({"status":"written","files":[{"path":"a.md","status":"written"},{"path":"b.md","status":"written"}]})
+    );
+    assert_eq!(
+        vault.read("b.md".as_ref()).unwrap().as_deref(),
+        Some("edited")
+    );
 }

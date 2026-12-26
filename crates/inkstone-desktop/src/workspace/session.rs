@@ -109,7 +109,6 @@ impl Workspace {
         .detach();
         let ui = ui::UiState::new(window, cx);
         Self {
-            reviews: Default::default(),
             sharing: sharing::State::new(window, cx),
             updates: Default::default(),
             activity_trace: activity_trace::ActivityTrace::from_env(),
@@ -399,7 +398,6 @@ impl Workspace {
                         this.ui.close_pending.clear();
                         this.ui.window_close_requested = false;
                         this.vault = Some(vault);
-                        this.poll_reviews(cx);
                         // Sync history belongs to the newly installed vault.
                         this.apply_cloud_secret(Some(cloud_secret), window, cx);
                         this.watcher = Some(watcher);

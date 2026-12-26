@@ -25,7 +25,7 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(45);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const OFFLINE: &str = "墨砚未共享。请打开墨砚，在「设置 → MCP」中开始共享，再重试。";
-const DISCONNECTED: &str = "墨砚连接已断开。请核对共享范围和待审阅提案，系统不会自动重发。";
+const DISCONNECTED: &str = "墨砚连接已断开。请核对共享范围和实际写入结果，系统不会自动重发。";
 
 pub fn app_dir() -> Option<PathBuf> {
     #[cfg(windows)]

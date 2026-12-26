@@ -27,20 +27,11 @@ impl ToolHost {
         end >= start + note.text.len()
     }
 
-    pub(super) fn full_edit(
-        &self,
-        edit: Edit,
-        create_only: bool,
-    ) -> Result<(Change, Option<Source>)> {
-        let Edit {
-            path,
-            content,
-            reason,
-        } = edit;
+    pub(super) fn full_edit(&self, edit: Edit) -> Result<Change> {
+        let Edit { path, content } = edit;
         self.view.check(&path)?;
         ensure!(!is_pdf(&path), "PDF 仅供查阅");
         let (before, after) = if let Some(note) = self.view.index.notes.get(&path) {
-            ensure!(!create_only, "目标笔记已存在，请选择其他路径");
             ensure!(
                 self.fully_read(&path),
                 "必须先完整读取目标笔记或选区（使用 next_start 继续读取）"
@@ -65,33 +56,19 @@ impl ToolHost {
             );
             (None, content)
         };
-        let source = self
-            .reads
-            .get(&path)
-            .and_then(|ids| {
-                ids.iter()
-                    .map(|&i| &self.sources[i])
-                    .min_by_key(|s| s.range.start)
-            })
-            .cloned();
-        Ok((
-            Change {
-                path,
-                before,
-                after,
-                reason: reason.unwrap_or_else(|| "笔记修改提案".into()),
-            },
-            source,
-        ))
+        Ok(Change {
+            path,
+            before,
+            after,
+        })
     }
 
-    pub(super) fn replace(&self, edit: Replacement) -> Result<(Change, Option<Source>)> {
+    pub(super) fn replace(&self, edit: Replacement) -> Result<Change> {
         let Replacement {
             path,
             source,
             original,
             replacement,
-            reason,
         } = edit;
         self.view.check(&path)?;
         ensure!(!is_pdf(&path), "PDF 仅供查阅");
@@ -118,58 +95,46 @@ impl ToolHost {
         let at = at + anchor.range.start;
         let mut after = text.clone();
         after.replace_range(at..at + original.len(), &replacement);
-        Ok((
-            Change {
-                path,
-                before: Some(text.clone()),
-                after,
-                reason,
-            },
-            Some(anchor.clone()),
-        ))
+        Ok(Change {
+            path,
+            before: Some(text.clone()),
+            after,
+        })
     }
 
-    pub(super) fn propose<T>(
+    pub(super) fn prepare<T>(
         &self,
         edits: impl ExactSizeIterator<Item = T>,
-        build: impl Fn(T) -> Result<(Change, Option<Source>)>,
+        build: impl Fn(T) -> Result<Change>,
     ) -> Result<Outcome> {
         ensure!(
             (1..=100).contains(&edits.len()),
-            "每组提案须包含 1 到 100 篇笔记"
+            "每组修改须包含 1 到 100 篇笔记"
         );
         let mut paths = BTreeSet::new();
         let mut changes = ChangeSet::default();
-        let mut sources = Vec::new();
+
         let mut before = 0;
         let mut after = 0;
         for edit in edits {
-            let (change, source) = build(edit)?;
+            let change = build(edit)?;
             let key = change
                 .path
                 .components()
                 .map(|p| p.as_os_str().to_string_lossy().to_lowercase())
                 .collect::<PathBuf>();
-            ensure!(paths.insert(key), "同一组提案不能重复修改同一路径");
-            ensure!(change.after.len() <= 1024 * 1024, "单篇提案超过 1 MiB");
-            ensure!(change.reason.len() <= 2048, "修改原因超过 2048 字节");
+            ensure!(paths.insert(key), "同一组修改不能重复修改同一路径");
+            ensure!(change.after.len() <= 1024 * 1024, "单篇修改超过 1 MiB");
+
             before += change.before.as_ref().map_or(0, String::len);
             after += change.after.len();
             ensure!(
                 after <= 4 * 1024 * 1024 && before <= 16 * 1024 * 1024,
-                "提案过大，请拆分为多个审阅组"
+                "修改过大，请拆分为多组"
             );
-            if let Some(source) = source {
-                changes.sources.push(source.id.clone());
-                sources.push(source);
-            }
+
             changes.changes.push(change);
         }
-        let previews = changes.previews();
-        Ok(Outcome::Proposal {
-            changes,
-            sources,
-            previews,
-        })
+        Ok(Outcome::Apply(changes))
     }
 }

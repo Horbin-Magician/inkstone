@@ -1,4 +1,4 @@
-//! Sharing controls sit above the review queue. Show the frozen target even
+//! Show the frozen target even
 //! when the user has switched documents since granting access.
 use super::super::ui::icon;
 use super::*;
@@ -175,9 +175,11 @@ impl Workspace {
                     this.begin_sharing(target.as_ref().ok(), window, cx)
                 })),
         )
-        .child(div().text_color(colors.muted).child(
-            "首次调用时需确认连接。关闭设置后共享继续，修改提案在右侧栏「修改审阅」中处理。",
-        ))
+        .child(
+            div()
+                .text_color(colors.muted)
+                .child("关闭设置后共享继续。请在客户端审阅修改，墨砚不会再次确认。"),
+        )
     }
 
     fn sharing_clients(&self, grant: &Grant, colors: Palette, cx: &mut Context<Self>) -> Div {
@@ -216,11 +218,9 @@ impl Workspace {
                         .child(client.name.clone()),
                 );
             if pending {
-                row = row.child(
-                    div()
-                        .text_color(colors.muted)
-                        .child("允许读取快照、打开来源并提交提案？名称由客户端提供，请核对请求。"),
-                );
+                row = row.child(div().text_color(colors.muted).child(
+                    "允许读取快照、打开来源并直接修改共享笔记？名称由客户端提供，仅允许可信连接。",
+                ));
             }
             view = view.child(
                 row.child(
