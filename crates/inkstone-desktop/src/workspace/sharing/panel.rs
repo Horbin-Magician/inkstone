@@ -25,7 +25,7 @@ fn bridge_path() -> Option<PathBuf> {
 
 fn registration_command(path: &std::path::Path, claude: bool) -> String {
     let program = if claude {
-        "claude mcp add --scope user --transport stdio"
+        "claude mcp add --scope local --transport stdio"
     } else {
         "codex mcp add"
     };
@@ -55,8 +55,12 @@ impl Workspace {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                     registration_command(&path, claude),
                                 ));
-                                this.notifications
-                                    .publish("已复制接入命令，请在终端运行后重启客户端。".into());
+                                let message = if claude {
+                                    "已复制命令，请在使用 Claude Code 的项目目录运行，再重启客户端。"
+                                } else {
+                                    "已复制命令，请在终端运行，再重启 Codex。"
+                                };
+                                this.notifications.publish(message.into());
                                 this.sharing.error.clear();
                             } else {
                                 this.sharing.error =
@@ -333,5 +337,29 @@ impl Workspace {
                         .child(self.sharing.error.clone()),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::registration_command;
+    use std::path::Path;
+
+    #[test]
+    fn registration_keeps_the_install_path_in_one_argument() {
+        let path = Path::new("O'Neil/墨砚 Test/inkstone-mcp");
+        let quoted = if cfg!(windows) {
+            "'O''Neil/墨砚 Test/inkstone-mcp'"
+        } else {
+            r#"'O'\''Neil/墨砚 Test/inkstone-mcp'"#
+        };
+        assert_eq!(
+            registration_command(path, false),
+            format!("codex mcp add inkstone -- {quoted}")
+        );
+        assert_eq!(
+            registration_command(path, true),
+            format!("claude mcp add --scope local --transport stdio inkstone -- {quoted}")
+        );
     }
 }
