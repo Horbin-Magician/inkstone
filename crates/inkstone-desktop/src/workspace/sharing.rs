@@ -27,14 +27,17 @@ enum Mode {
 struct Target {
     path: PathBuf,
     selection: Option<Range<usize>>,
+    reader_page: Option<i32>,
 }
 
 impl Target {
     fn label(&self) -> String {
-        if let Some(range) = &self.selection {
+        if let Some(page) = self.reader_page {
+            format!("仅选区 · {}（第 {} 页）", self.path.display(), page + 1)
+        } else if let Some(range) = &self.selection {
             format!("仅选区 · {}（{} 字节）", self.path.display(), range.len())
         } else {
-            self.path.display().to_string()
+            format!("全文与属性 · {}", self.path.display())
         }
     }
 }
@@ -162,30 +165,44 @@ fn paths(input: &str) -> Vec<PathBuf> {
 }
 
 impl Workspace {
-    fn sharing_target(&self, cx: &App) -> Option<Target> {
+    fn sharing_pdf(&self) -> Option<(&PathBuf, &Entity<pdf_preview::Reader>)> {
+        let tab = self.tabs.get(self.main_tab()?)?;
+        match tab.preview.as_ref()? {
+            TabPreview::Pdf(reader) => Some((&tab.path, reader)),
+            _ => None,
+        }
+    }
+
+    fn sharing_target(&self, cx: &App) -> Result<Target, &'static str> {
+        let unavailable = "请先打开笔记或 PDF";
         if self.showing_folder_list() {
-            return None;
+            return Err(unavailable);
         }
         if let Some(pane) = self.current_pane() {
             let pane = pane.read(cx);
             let path = &pane.current_path;
             if !is_markdown(path) {
-                return None;
+                return Err(unavailable);
             }
-            let range = pane.editor.read(cx).selected_range();
-            return Some(Target {
+            let editor = pane.editor.read(cx);
+            if editor.has_multiple_selections() {
+                return Err("共享当前内容时，请只保留一个连续选区或一个光标。");
+            }
+            let range = editor.selected_range();
+            return Ok(Target {
                 path: inkstone_core::properties::parsed_pdf_source(path)
                     .unwrap_or_else(|| path.clone()),
                 selection: (!range.is_empty()).then_some(range),
+                reader_page: None,
             });
         }
-        self.main_tab()
-            .and_then(|i| self.tabs.get(i))
-            .filter(|t| is_pdf(&t.path))
-            .map(|t| Target {
-                path: t.path.clone(),
-                selection: None,
-            })
+        let (path, reader) = self.sharing_pdf().ok_or(unavailable)?;
+        let (reader_page, selection) = reader.read(cx).selected_span().unzip();
+        Ok(Target {
+            path: path.clone(),
+            selection,
+            reader_page,
+        })
     }
 
     fn sharing_request(
@@ -202,7 +219,7 @@ impl Workspace {
         let (scope, editor, label) = match self.sharing.mode {
             Mode::Current => {
                 self.flush_document_views(window, cx);
-                let target = self.sharing_target(cx).ok_or("请先打开笔记或 PDF")?;
+                let target = self.sharing_target(cx)?;
                 if Some(&target) != expected {
                     return Err("当前文件或选区已变化，请确认后重新共享".into());
                 }
@@ -222,6 +239,18 @@ impl Workspace {
                         path,
                         text: input.read(cx).value().to_string(),
                         selection: target.selection.clone(),
+                    })
+                } else if target.reader_page.is_some() {
+                    // The selected page may have left the reader's cache.
+                    // Never fall back to sharing the whole PDF in that case.
+                    let text = self
+                        .sharing_pdf()
+                        .and_then(|(_, reader)| reader.read(cx).selected_text())
+                        .ok_or("无法读取该页，请回到原页重新选择")?;
+                    Some(EditorSnapshot {
+                        path: target.path.clone(),
+                        text: text.to_owned(),
+                        selection: Some(0..text.len()),
                     })
                 } else {
                     None

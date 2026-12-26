@@ -136,8 +136,8 @@ fn read_pdf_text(path: &Path, cancel: &AtomicBool) -> Result<String> {
     Ok(text)
 }
 
-/// Full text stays on the desktop to reconstruct a proposal around the
-/// selection. Only the selected bytes can enter the shared search index.
+/// Full Markdown text stays on the desktop to reconstruct a proposal around
+/// the selection. The PDF reader supplies only its selected text.
 pub struct EditorSnapshot {
     pub path: PathBuf,
     pub text: String,
@@ -190,13 +190,14 @@ impl Snapshot {
             }
             Scope::Vault => (),
         }
+        let reader_selection = editor.as_ref().is_some_and(|e| is_pdf(&e.path));
         if let Some(e) = &mut editor {
             if let Some(pdf) = properties::parsed_pdf_source(&e.path) {
                 ensure!(!is_excluded(&e.path, &excluded), "解析附件已排除");
                 vault.path(&e.path)?;
                 e.path = pdf;
-            } else {
-                ensure!(!is_pdf(&e.path), "PDF 快照应来自解析附件");
+            } else if reader_selection {
+                ensure!(e.selection.is_some(), "PDF 阅读器快照须指定选区");
             }
             ensure!(scope.allows(&e.path, &excluded), "当前文件不在共享范围内");
             if let Some(range) = &e.selection {
@@ -244,7 +245,9 @@ impl Snapshot {
                 let parsed = parsed_markdown(&path);
                 let body = (|| -> Result<String> {
                     if let Some(e) = active {
-                        parsed_pdfs.insert(path.clone());
+                        if !reader_selection {
+                            parsed_pdfs.insert(path.clone());
+                        }
                         return e.visible();
                     }
                     if !is_excluded(&parsed, &excluded) && vault.path(&parsed)?.try_exists()? {

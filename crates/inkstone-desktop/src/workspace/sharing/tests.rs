@@ -54,7 +54,13 @@ fn focused_split_never_silently_expands_a_selection(cx: &mut TestAppContext) {
     handle
         .update(cx, |w, window, cx| {
             w.startup_pending = false;
-            w.add_tab("a.md".into(), Some("中文选区".into()), false, window, cx);
+            w.add_tab(
+                "a.md".into(),
+                Some("中文选区 中文".into()),
+                false,
+                window,
+                cx,
+            );
             w.split_active(false, window, cx);
             w.focus_secondary(cx);
             let editor = w.views.split.as_ref().unwrap().pane.read(cx).editor.clone();
@@ -69,6 +75,13 @@ fn focused_split_never_silently_expands_a_selection(cx: &mut TestAppContext) {
                 .unwrap();
             assert_eq!(&snapshot.text[snapshot.selection.unwrap()], "中文");
             editor.update(cx, |s, cx| s.set_selected_range(0..0, cx));
+            assert!(w.sharing_request(Some(&target), window, cx).is_err());
+            editor.update(cx, |s, cx| {
+                s.set_selected_range(0..6, cx);
+                s.select_all_occurrences(&gpui_base::input::SelectAllOccurrences, window, cx);
+                assert!(s.has_multiple_selections());
+            });
+            assert!(w.sharing_target(cx).is_err());
             assert!(w.sharing_request(Some(&target), window, cx).is_err());
             w.standalone = true;
             w.sharing.mode = Mode::Vault;

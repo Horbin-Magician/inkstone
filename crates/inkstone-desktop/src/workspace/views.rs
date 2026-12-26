@@ -532,10 +532,11 @@ impl Workspace {
                 }
             }
         });
-        let mut counted_selection = 0..0;
+        let mut counted_selection = (0..0, false);
         let focus = cx.observe_in(&editor, window, move |this, editor, w, cx| {
             let selected = editor.read(cx).selected_range();
             let selected = if selected.is_empty() { 0..0 } else { selected };
+            let selected = (selected, editor.read(cx).has_multiple_selections());
             if selected != counted_selection {
                 counted_selection = selected;
                 if editor.read(cx).focus_handle(cx).is_focused(w) {

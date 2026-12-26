@@ -280,6 +280,15 @@ pub(super) struct OutlineLoaded;
 impl EventEmitter<OutlineLoaded> for Reader {}
 
 impl Reader {
+    pub(super) fn selected_span(&self) -> Option<(i32, Range<usize>)> {
+        let range = self.selection.clone().filter(|r| !r.is_empty())?;
+        Some((self.selected_page, range))
+    }
+
+    pub(super) fn selected_text(&self) -> Option<&str> {
+        self.active_page()?.text.text.get(self.selection.clone()?)
+    }
+
     pub(super) fn relocate(&mut self, path: &Path) {
         self.store = Store::new(path);
     }
@@ -829,9 +838,7 @@ impl Render for Reader {
             .on_action(
                 cx.listener(|this, _: &gpui_component::input::Copy, window, cx| {
                     if this.focus.is_focused(window)
-                        && let Some(text) = this
-                            .active_page()
-                            .and_then(|p| p.text.text.get(this.selection.clone()?))
+                        && let Some(text) = this.selected_text()
                     {
                         cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                     } else {
@@ -1000,6 +1007,12 @@ mod tests {
         visual.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(last, Some(MouseButton::Left), Modifiers::default());
         visual.simulate_mouse_up(last, MouseButton::Left, Modifiers::default());
+        handle
+            .update(&mut visual, |r, _, _| {
+                assert_eq!(r.selected_span(), Some((0, 0..8)));
+                assert_eq!(r.selected_text(), Some("Inkstone"));
+            })
+            .unwrap();
         visual.simulate_keystrokes(&crate::shortcuts::command_default("ctrl-c"));
         visual.update(|_, cx| {
             assert_eq!(

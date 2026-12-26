@@ -135,6 +135,41 @@ fn parsed_pdf_selection_limits_search_and_citation_ranges() {
 }
 
 #[test]
+fn pdf_reader_selection_never_loads_the_attachment_or_its_properties() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    std::fs::create_dir(&root).unwrap();
+    let vault = Vault::open(&root, dir.path().join("history")).unwrap();
+    let pdf = Path::new("paper.pdf");
+    std::fs::write(root.join(pdf), b"unused").unwrap();
+    std::fs::write(root.join(parsed_markdown(pdf)), "正文未共享").unwrap();
+    std::fs::write(root.join(properties::sidecar(pdf)), "title: private").unwrap();
+    let mut host = fixture(
+        vault,
+        Scope::Notes(vec![pdf.into()]),
+        vec![],
+        Some((pdf.into(), "划选".into(), 0..6)),
+    )
+    .unwrap();
+    assert_eq!(
+        host.call("get_context", json!({})).unwrap()["scope"],
+        "selection"
+    );
+    let read = host.call("read_note", json!({"path":pdf})).unwrap();
+    assert_eq!(read["text"], "划选");
+    assert_eq!(read["source"]["parsed_pdf"], false);
+    assert!(host.session.view.pdf_properties.is_empty());
+    assert!(host.call("get_properties", json!({"path":pdf})).is_err());
+    assert!(
+        host.call(
+            "propose_changes",
+            json!({"changes":[{"path":pdf,"content":"new"}]})
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn oversized_notes_are_skipped_before_decoding_and_cannot_be_proposed_as_new() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("vault");

@@ -161,10 +161,11 @@ impl Workspace {
                 None,
             )
         };
-        let mut counted_selection = 0..0;
+        let mut counted_selection = (0..0, false);
         let focus = cx.observe_in(&editor, window, move |this, editor, w, cx| {
             let selected = editor.read(cx).selected_range();
             let selected = if selected.is_empty() { 0..0 } else { selected };
+            let selected = (selected, editor.read(cx).has_multiple_selections());
             if selected != counted_selection {
                 counted_selection = selected;
                 if editor.read(cx).focus_handle(cx).is_focused(w) {
@@ -188,6 +189,17 @@ impl Workspace {
                 .as_ref()
                 .map_or_else(|| path.clone(), |v| v.root.join(&path));
             let reader = cx.new(|cx| pdf_preview::Reader::new(full, window, cx));
+            let mut last_span = None;
+            cx.observe(&reader, move |this, reader, cx| {
+                let span = reader.read(cx).selected_span();
+                if span != last_span {
+                    last_span = span;
+                    if this.ui.right_mode == 5 && this.ui.prefs.right_open {
+                        cx.notify();
+                    }
+                }
+            })
+            .detach();
             cx.subscribe_in(
                 &reader,
                 window,

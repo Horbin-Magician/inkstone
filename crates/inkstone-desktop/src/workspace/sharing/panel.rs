@@ -115,7 +115,7 @@ impl Workspace {
         let mode = self.sharing.mode;
         let target = self.sharing_target(cx);
         let can_start =
-            self.vault.is_some() && !self.loading && (mode != Mode::Current || target.is_some());
+            self.vault.is_some() && !self.loading && (mode != Mode::Current || target.is_ok());
         let mut body = div()
             .flex()
             .flex_col()
@@ -124,14 +124,18 @@ impl Workspace {
         if mode == Mode::Current {
             let label = target
                 .as_ref()
-                .map_or_else(|| "请打开笔记或 PDF".into(), Target::label);
+                .map_or_else(|error| error.to_string(), Target::label);
+            let hint = match &target {
+                Ok(t) if t.reader_page.is_some() => "仅共享划选的 PDF 文字，不含附件属性。",
+                Ok(t) if t.selection.is_some() => "仅共享所选文字，包含未保存的编辑。",
+                Ok(t) if is_pdf(&t.path) => "共享论文内容与附件属性，优先使用解析稿。PDF 只读。",
+                _ => "共享此刻的内容，包含未保存的编辑。",
+            };
             body = body
                 .child(div().text_color(colors.foreground).child(label))
-                .child(
-                    div()
-                        .text_color(colors.muted)
-                        .child("共享此刻的内容，包含未保存的编辑。"),
-                );
+                .when(target.is_ok(), |view| {
+                    view.child(div().text_color(colors.muted).child(hint))
+                });
         } else {
             let hint = match mode {
                 Mode::Folder => "输入库内文件夹路径，只共享已保存的内容。",
@@ -165,7 +169,7 @@ impl Workspace {
                 .label("开始共享")
                 .disabled(!can_start)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.begin_sharing(target.as_ref(), window, cx)
+                    this.begin_sharing(target.as_ref().ok(), window, cx)
                 })),
         )
         .child(
@@ -214,7 +218,7 @@ impl Workspace {
                 row = row.child(
                     div()
                         .text_color(colors.muted)
-                        .child("允许此连接读取快照并提交提案？名称由客户端提供，请核对请求。"),
+                        .child("允许读取快照、打开来源并提交提案？名称由客户端提供，请核对请求。"),
                 );
             }
             view = view.child(
