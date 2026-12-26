@@ -93,9 +93,9 @@ impl Workspace {
     /// Resolves the prose text family to an installed family.
     ///
     /// A family that is not installed must never reach the text system: its
-    /// last-resort fallbacks are built at the default weight, so bold runs lose
-    /// their weight and only keep their accent colour. Prefer the CJK-friendly
-    /// default where it exists, then the platform system UI family.
+    /// last-resort fallbacks use the default weight, so bold runs lose their
+    /// emphasis. Prefer the CJK-friendly default where it exists, then the
+    /// platform system UI family.
     pub(super) fn resolved_text_font(&self, requested: &str) -> SharedString {
         if let Some(font) = self
             .ui

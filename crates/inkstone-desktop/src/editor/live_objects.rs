@@ -492,6 +492,7 @@ struct Appearance {
     root: PathBuf,
     files: Arc<index::Index>,
     font: f32,
+    line_spacing: f32,
     light: bool,
     strict: bool,
     font_family: SharedString,
@@ -671,18 +672,12 @@ fn element(
                         extensions
                     })
                     .text_size(px(font))
-                    .line_height(relative(1.5))
+                    .line_height(relative(appearance.line_spacing))
                     .selectable(false)
                     .scrollable(false)
                     .style(
-                        gpui_base::text::TextViewStyle::from_theme(&gpui_base::Theme::global(cx))
-                            .with_foreground(crate::theme::palette(light).foreground.into())
-                            .with_link(crate::theme::palette(light).accent.into())
-                            .with_mark_background(crate::theme::palette(light).highlight.into())
-                            .with_strong_color(crate::theme::palette(light).accent.into())
-                            .with_code_background(crate::theme::palette(light).surface.into())
-                            .with_code_block(code_blocks::style(font))
-                            .with_border(crate::theme::palette(light).border.into())
+                        // Source lines already supply the space around each live object.
+                        markdown_style::text_view(font, appearance.line_spacing, light, cx)
                             .with_paragraph_gap(rems(0.)),
                     )
                     .on_task_toggle(move |offset, checked, window, cx| {
@@ -771,18 +766,16 @@ fn element(
         .into_any_element()
 }
 
-pub(super) fn overlay(
-    pane: WeakEntity<EditorPane>,
-    editor: Entity<EditorState>,
-    appearance: (PathBuf, Arc<index::Index>, f32, bool, bool, SharedString),
-) -> impl IntoElement {
+pub(super) fn overlay(view: &EditorPane, pane: WeakEntity<EditorPane>) -> impl IntoElement + use<> {
+    let editor = view.editor.clone();
     let appearance = Appearance {
-        root: appearance.0,
-        files: appearance.1,
-        font: appearance.2,
-        light: appearance.3,
-        strict: appearance.4,
-        font_family: appearance.5,
+        root: view.vault_root.clone(),
+        files: view.reference_index.clone(),
+        font: view.font_size,
+        line_spacing: view.line_spacing,
+        light: view.light,
+        strict: view.strict_line_breaks,
+        font_family: view.text_font.clone(),
     };
     live_overlay(editor, move |editor, viewport, window, cx| {
         let content = editor.read(cx).text_bounds().unwrap_or(viewport);

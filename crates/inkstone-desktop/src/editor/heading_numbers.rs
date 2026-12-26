@@ -43,6 +43,7 @@ impl EditorPane {
             .map(|(i, s)| (s.source_anchor().start, i))
             .collect();
         let prefixes = inkstone_core::heading_numbers::prefixes(&self.parsed.headings);
+        let color = markdown_style::colors(self.light).heading;
         for (heading, prefix) in self.parsed.headings.iter().zip(prefixes) {
             if objects.iter().any(|r| r.contains(&heading.offset)) {
                 continue;
@@ -54,13 +55,9 @@ impl EditorPane {
             let Some(anchor) = anchors.first() else {
                 continue;
             };
-            let font_size = self.font_size
-                * markdown::HEADING_SCALES[usize::from(heading.level.saturating_sub(1)).min(5)];
-            let weight = if heading.level == 1 {
-                FontWeight::BOLD
-            } else {
-                FontWeight::SEMIBOLD
-            };
+            let title = markdown_style::heading(heading.level);
+            let font_size = self.font_size * title.scale;
+            let weight = title.weight;
             let label = format!("{prefix} ");
             let width = text_system
                 .shape_line(
@@ -73,7 +70,7 @@ impl EditorPane {
                             weight,
                             ..Default::default()
                         },
-                        color: crate::theme::palette(self.light).foreground.into(),
+                        color,
                         background_color: None,
                         underline: None,
                         strikethrough: None,
@@ -126,6 +123,7 @@ pub(super) fn overlay(
 ) -> impl IntoElement {
     live_overlay(editor, move |editor, viewport, window, cx| {
         let mut elements = Vec::new();
+        let color = markdown_style::colors(light).heading;
         for label in labels {
             let Some(bounds) = editor.read(cx).range_to_bounds(&label.anchor) else {
                 continue;
@@ -144,7 +142,7 @@ pub(super) fn overlay(
                 .font_family(font.clone())
                 .text_size(px(label.font_size))
                 .font_weight(label.weight)
-                .text_color(crate::theme::palette(light).foreground)
+                .text_color(color)
                 .child(label.text)
                 .into_any_element();
             element.prepaint_as_root(

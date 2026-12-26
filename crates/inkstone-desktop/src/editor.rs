@@ -2,6 +2,7 @@ mod code_blocks;
 mod context_menu;
 mod counts;
 mod editing;
+mod markdown_style;
 mod presentation;
 mod projection;
 mod reading;

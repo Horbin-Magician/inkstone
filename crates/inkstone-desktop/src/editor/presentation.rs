@@ -212,7 +212,9 @@ impl EditorPane {
         }
         self.last_presentation = Some(key);
         self.overlay_source = text.clone();
+        let ink = markdown_style::colors(self.light);
         let mut decorations = Vec::new();
+        let mut styles = Vec::new();
         let mut concealed = vec![];
         let mut quote_markers = vec![];
         let mut concealed_lines = vec![];
@@ -221,6 +223,15 @@ impl EditorPane {
         self.live_rules.clear();
         self.live_lists.clear();
         if self.live {
+            let mut headings = std::collections::BTreeMap::new();
+            if self.typography_ready {
+                headings.extend(
+                    self.parsed
+                        .headings
+                        .iter()
+                        .map(|h| (h.offset, markdown_style::heading(h.level))),
+                );
+            }
             // Apply the quote's inherited foreground before inline styles so links,
             // code and headings retain their own colors, as in the reading view.
             for span in &self.spans {
@@ -228,7 +239,7 @@ impl EditorPane {
                     decorations.push(TextDecoration::new(
                         span.source.clone(),
                         HighlightStyle {
-                            color: Some(crate::theme::palette(self.light).muted.into()),
+                            color: Some(ink.muted),
                             ..Default::default()
                         },
                     ));
@@ -300,7 +311,7 @@ impl EditorPane {
                             decorations.push(TextDecoration::new(
                                 span.content.clone(),
                                 HighlightStyle {
-                                    color: Some(crate::theme::palette(self.light).muted.into()),
+                                    color: Some(ink.muted),
                                     ..Default::default()
                                 },
                             ));
@@ -314,14 +325,23 @@ impl EditorPane {
                         );
                         continue;
                     }
-                    Kind::Heading => HighlightStyle {
-                        font_weight: Some(FontWeight::BOLD),
-                        color: Some(crate::theme::palette(self.light).foreground.into()),
-                        ..Default::default()
-                    },
+                    Kind::Heading => {
+                        let title = headings.remove(&span.source.start);
+                        if let Some(title) = title {
+                            styles.extend(
+                                span.heading_line_anchors(&text)
+                                    .into_iter()
+                                    .map(|anchor| title.live_line(anchor, self.line_spacing)),
+                            );
+                        }
+                        HighlightStyle {
+                            font_weight: Some(title.map_or(FontWeight::BOLD, |t| t.weight)),
+                            color: Some(ink.heading),
+                            ..Default::default()
+                        }
+                    }
                     Kind::Strong => HighlightStyle {
                         font_weight: Some(FontWeight::BOLD),
-                        color: Some(crate::theme::palette(self.light).accent.into()),
                         ..Default::default()
                     },
                     Kind::Emphasis => HighlightStyle {
@@ -339,13 +359,9 @@ impl EditorPane {
                         background_color: Some(crate::theme::palette(self.light).highlight.into()),
                         ..Default::default()
                     },
-                    Kind::Code => HighlightStyle {
-                        color: Some(crate::theme::palette(self.light).foreground.into()),
-                        background_color: Some(crate::theme::palette(self.light).surface.into()),
-                        ..Default::default()
-                    },
+                    Kind::Code => ink.inline_code,
                     Kind::WikiLink | Kind::Link => HighlightStyle {
-                        color: Some(crate::theme::palette(self.light).accent.into()),
+                        color: Some(ink.link),
                         ..Default::default()
                     },
                 };
@@ -375,6 +391,12 @@ impl EditorPane {
                             concealed.push(start..marker.end);
                         }
                     }
+                }
+            }
+            // Preserve a stable first-character anchor for headings without a syntax span.
+            for (offset, title) in headings {
+                if let Some(ch) = text.get(offset..).and_then(|raw| raw.chars().next()) {
+                    styles.push(title.live_line(offset..offset + ch.len_utf8(), self.line_spacing));
                 }
             }
         }
@@ -466,7 +488,7 @@ impl EditorPane {
                     decorations.push(TextDecoration::new(
                         start..end,
                         HighlightStyle {
-                            color: Some(crate::theme::palette(self.light).muted.into()),
+                            color: Some(ink.muted),
                             strikethrough: Some(StrikethroughStyle {
                                 thickness: px(1.),
                                 ..Default::default()
@@ -477,47 +499,6 @@ impl EditorPane {
                 }
             }
         }
-        let mut styles = if !self.live {
-            Some(vec![])
-        } else if self.typography_ready {
-            let heading_lines: std::collections::BTreeMap<_, _> = self
-                .spans
-                .iter()
-                .filter(|span| span.kind == Kind::Heading)
-                .map(|span| (span.source.start, span.heading_line_anchors(&text)))
-                .collect();
-            Some(
-                self.parsed
-                    .headings
-                    .iter()
-                    .flat_map(|heading| {
-                        let anchors =
-                            heading_lines
-                                .get(&heading.offset)
-                                .cloned()
-                                .unwrap_or_else(|| {
-                                    text.get(heading.offset..)
-                                        .and_then(|raw| raw.chars().next())
-                                        .map(|ch| heading.offset..heading.offset + ch.len_utf8())
-                                        .into_iter()
-                                        .collect()
-                                });
-                        let i = usize::from(heading.level.saturating_sub(1)).min(5);
-                        let scale = markdown::HEADING_SCALES[i];
-                        anchors.into_iter().map(move |anchor| {
-                            gpui_base::input::LineTypography::new(
-                                anchor,
-                                scale,
-                                scale * [1.2, 1.2, 1.3, 1.4, 1.5, 1.5][i] / 1.5,
-                            )
-                            .with_font_weight(FontWeight::BOLD)
-                        })
-                    })
-                    .collect(),
-            )
-        } else {
-            None
-        };
         let objects = self.active_live_objects(
             &text,
             &selections,
@@ -530,10 +511,7 @@ impl EditorPane {
         let object_ranges: Vec<_> = objects.iter().map(|o| o.source.clone()).collect();
         let projection = self.editor.update(cx, |s, cx| {
             s.set_display_objects(&text, objects, cx);
-            s.display_projection(
-                px(self.font_size * self.line_spacing),
-                styles.take().unwrap_or_default(),
-            )
+            s.display_projection(px(self.font_size * self.line_spacing), styles)
         });
         let hidden = self.hidden_live_ranges(
             &text,
@@ -621,12 +599,10 @@ impl EditorPane {
             }
         }
         self.prepare_heading_labels(&text, &object_ranges, &mut typography, cx);
-        styles = Some(typography);
         let was_visible = self.last_geometry.is_some_and(|(_, visible)| visible);
-        if let Some(styles) = styles
-            && self
-                .editor
-                .update(cx, |s, cx| s.set_line_typography(styles, cx))
+        if self
+            .editor
+            .update(cx, |s, cx| s.set_line_typography(typography, cx))
             && was_visible
         {
             self.reveal_after_concealment = true;

@@ -141,41 +141,10 @@ impl Render for EditorPane {
                 .text_size(px(font_size))
                 .line_height(relative(self.line_spacing))
                 .style(
-                    gpui_base::text::TextViewStyle::from_theme(&gpui_base::Theme::global(cx))
-                        .with_foreground(crate::theme::palette(self.light).foreground.into())
-                        .with_link(crate::theme::palette(self.light).accent.into())
-                        .with_mark_background(crate::theme::palette(self.light).highlight.into())
-                        .with_strong_color(crate::theme::palette(self.light).accent.into())
-                        .with_code_background(crate::theme::palette(self.light).surface.into())
-                        .with_inline_code(HighlightStyle {
-                            color: Some(crate::theme::palette(self.light).foreground.into()),
-                            ..Default::default()
-                        })
-                        .with_border(crate::theme::palette(self.light).border.into())
-                        .with_task_checkbox(
-                            StyleRefinement::default()
-                                .rounded_full()
-                                .border_color(crate::theme::palette(self.light).muted),
-                        )
-                        .with_paragraph_gap(rems(16. / f32::from(_window.rem_size()).max(1.)))
-                        .with_heading(move |level| {
-                            let i = usize::from(level.saturating_sub(1)).min(5);
-                            StyleRefinement::default()
-                                .text_size(px(font_size * markdown::HEADING_SCALES[i]))
-                                .font_weight(if level == 1 {
-                                    FontWeight::BOLD
-                                } else {
-                                    FontWeight::SEMIBOLD
-                                })
-                                .line_height(relative([1.2, 1.2, 1.3, 1.4, 1.5, 1.5][i]))
-                        })
-                        .with_code_block(code_blocks::style(font_size))
-                        .with_table_cell(StyleRefinement::default().text_size(px(font_size)))
-                        .with_table_head(
-                            StyleRefinement::default()
-                                .bg(crate::theme::palette(self.light).background)
-                                .text_color(crate::theme::palette(self.light).foreground),
-                        ),
+                    markdown_style::text_view(font_size, self.line_spacing, self.light, cx)
+                        .with_paragraph_gap(rems(
+                            font_size / f32::from(_window.rem_size()).max(1.),
+                        )),
                 )
                 .scrollable(true)
                 .scrollbar_visible(false)
@@ -473,6 +442,9 @@ impl Render for EditorPane {
                                                 .flush(true)
                                                 .trailing_margin(text_safety)
                                                 .font_family(self.text_font.clone())
+                                                .when(self.live, |editor| {
+                                                    editor.text_color(markdown_style::colors(self.light).body)
+                                                })
                                                 .h_full()
                                                 .text_size(px(self.font_size))
                                                 .line_height(relative(self.line_spacing)),
@@ -505,18 +477,7 @@ impl Render for EditorPane {
                 ))
             })
             .when(!self.reading && self.live, |view| {
-                view.child(live_objects::overlay(
-                    cx.entity().downgrade(),
-                    self.editor.clone(),
-                    (
-                        self.vault_root.clone(),
-                        self.reference_index.clone(),
-                        self.font_size,
-                        self.light,
-                        self.strict_line_breaks,
-                        self.text_font.clone(),
-                    ),
-                ))
+                view.child(live_objects::overlay(self, cx.entity().downgrade()))
             })
             .when(!self.reading && self.live, |view| {
                 view.child(live_lists::overlay(

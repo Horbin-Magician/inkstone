@@ -1,8 +1,8 @@
 //! Source-based live styles derived from the Markdown syntax tree.
 use std::ops::Range;
 
-/// Heading scales from the installed Obsidian 1.13.7 default stylesheet.
-pub const HEADING_SCALES: [f32; 6] = [1.618, 1.462, 1.318, 1.188, 1.076, 1.0];
+/// Heading sizes relative to body text. At 16 px these are 30, 23, 20, 18, 17 and 16 px.
+pub const HEADING_SCALES: [f32; 6] = [1.875, 1.4375, 1.25, 1.125, 1.0625, 1.0];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
