@@ -19,7 +19,9 @@
 
 `inkstone-pdf` 封装 PDFium 文档访问、论文文本与公式提取，复用 core 的参考文献排版逻辑。
 
-`inkstone-desktop` 单向依赖 core、agent 和 pdf，拥有原 `main.rs` 的桌面模块，二进制目标仍为 `inkstone`。GPUI、原生菜单和应用图标依赖只由 desktop 声明；字素补丁与展示对象集成测试也归入 desktop。macOS build script 在 desktop 内定位根目录 `packaging/macos/Info.plist`，打包脚本 `packaging/macos/bundle.sh` 输出根 `target/` 下的应用；正式图标放在 `crates/inkstone-desktop/assets/`，候选设计归入 `docs/design/branding/`。
+`inkstone-tools` 提供可序列化的工具定义。启用 `notebook` 后提供基于 core 的快照、检索、来源和提案构建。`inkstone-mcp` 库负责桌面与适配器之间的本机通信，启用 `stdio` 后构建基于 rmcp 的 `inkstone-mcp` 二进制。单独构建适配器不需要 GPUI 或笔记库实现。
+
+`inkstone-desktop` 依赖 core、pdf、tools 和 mcp，拥有原 `main.rs` 的桌面模块，二进制目标仍为 `inkstone`。GPUI、原生菜单和应用图标依赖只由 desktop 声明；字素补丁与展示对象集成测试也归入 desktop。macOS build script 在 desktop 内定位根目录 `packaging/macos/Info.plist`，打包脚本 `packaging/macos/bundle.sh` 输出根 `target/` 下的应用；正式图标放在 `crates/inkstone-desktop/assets/`，候选设计归入 `docs/design/branding/`。
 
 核心层不得引用 desktop 或 GPUI 类型。共享类型和不依赖 UI 的算法放入 core，涉及 `Entity`、`Window`、焦点和原生图像的适配留在 desktop。包不独立发布，资源和受控依赖按整个仓库构建。
 
@@ -48,9 +50,9 @@
 | workspace.rs | 工作区共享状态、动作定义与轮询调度 |
 | workspace/session.rs | 工作区初始化、笔记库选择 / 加载与会话恢复 |
 | workspace/file_sync.rs | RefreshBatch 收集本轮变更，按受影响路径读取打开的文档并协调索引与目录树 |
-| workspace/agent.rs | 收集工作区快照、执行审阅操作和调度模型请求 |
-| workspace/agent/controller.rs | 切库时切换会话、处理事件和安排会话保存 |
-| workspace/agent/panels.rs | 设置、会话与提案审阅界面 |
+| workspace/sharing.rs、sharing/panel.rs | 共享范围、快照、逐连接授权、后台调用和最近活动 |
+| workspace/review.rs、review/panels.rs | 接收提案、逐篇查看差异、定位来源和应用已确认的修改 |
+| workspace/review/storage.rs | 按库保存审阅记录，写入前确认检查点 |
 | workspace/note_files.rs | 新建、快速记录、重命名、回收及恢复副本 |
 | workspace/note_open.rs | 打开笔记、选择目标视图与恢复视图状态 |
 | workspace/tabs.rs | 标签创建、激活、关闭与等待保存后关闭 |
@@ -96,7 +98,7 @@ Markdown 文件是已保存正文事实来源。运行时索引驻留内存；�
 | Schedule<W>（cloud_sync 内） | 排队来源、后续请求、合并/重试等待、运行中标记及泛型计时器句柄 | 无 GPUI 依赖；转换规则独立测试，替换/取消/重置时释放等待句柄 |
 | SaveOutcome | 正文保存结果、独立草稿清理错误 | 清理失败不能将正文保存成功误报为失败；UI 据结果更新状态并安排重试 |
 
-命令 4 保存当前文档，命令 117 保存全部。窗口关闭时等待全部写入，单页关闭只继续该页的保存。普通正文保存各自登记非排他任务，切库、移动和同步等排他操作须等这些任务结束。应用 Agent 多文件提案前，后台等待该次会话快照写入成功。失败时释放任务凭据并退回等待审阅状态。
+命令 4 保存当前文档，命令 117 保存全部。窗口关闭时等待全部写入，单页关闭只继续该页的保存。普通正文保存各自登记非排他任务，切库、移动和同步等排他操作须等这些任务结束。应用涉及磁盘写入的提案前，后台等待该次审阅检查点写入成功。失败时释放任务凭据并退回等待审阅状态。
 
 `SaveJob` 是 desktop 应用生命周期的协调器，不是另一套文件存储实现；实际路径校验、冲突检测和安全替换仍由 core Vault 完成。调度时从文档获取不可变快照，后台不读取当前 UI。完成后 `saving.rs` 先校验工作区代次和文档身份，再更新保存基线；期间继续输入仍按当前正文与新基线比较 dirty。
 
@@ -281,12 +283,32 @@ macOS `app_menu` 在启动和 Workspace 通知时计算菜单命令的有效快�
 逐记录历史元数据是可重建缓存，其临时文件保持独占创建、完整写入与改名发布，但不逐条 sync_all；掉电后缺失或损坏缓存由完整日志校验重建。该写入策略仅用于 history/records.rs 的派生缓存，不适用于恢复日志、草稿、正文或权威重命名归属。
 
 
-## Agent（2026-11-01）
+## 本机 MCP 与修改审阅
 
-`inkstone-desktop → inkstone-agent → inkstone-core`，desktop 继续直接使用 core。Agent crate 不包含 GPUI，核心层不反向依赖模型服务。`ModelProvider` 提供协议边界，`CompatibleProvider` 处理 Chat Completions SSE 字节流、工具参数聚合、取消与超时；工具只有完整正常结束后才可执行。模型请求由单独线程上的 Tokio runtime 驱动，有界事件通道形成背压；桌面仅在运行期间每 50 ms 消费事件，原工作区维护定时器不加速。
+```text
+Codex / Claude Code
+       │ MCP over stdio
+       ▼
+inkstone-mcp
+       │ 本机 Unix socket 或 Windows 命名管道
+       ▼
+inkstone-desktop ── inkstone-tools ── inkstone-core
+       │
+       └── 用户审阅 ── 编辑器或 Vault 条件写入
+```
 
-`ToolHost` 持有本次范围内的索引与当前编辑器快照，工具入口验证路径、排除目录和 Vault 文件安全规则。当前笔记范围只读取明确路径；文件夹与全库在后台构建快照。当前选区的外部正文不进入索引；生成提案时才用保留的完整快照还原全文。来源保存正文哈希与 UTF-8 范围，修改权限不由来源或模型文本授予。
+### 连接与快照
 
-core 的 `changes::ChangeSet` 保存创建/修改的精确基线和最终正文；`validate` 全量预检，`apply` 复用 Vault 条件写入，在首个错误处停止并返回逐文件 `ApplyReport`。它不提供跨文件原子事务。Agent 只能产生提案，实际执行由 workspace 适配：单篇打开文档使用原编辑器撤销栈；其余使用 FileWrites 独占准入，完成后按 generation 更新 SaveState 和索引，处理中继续输入的内容保留为冲突。
+`inkstone-tools/src/request.rs` 统一定义工具名、参数、JSON Schema 和只读标记。适配器无需笔记库即可初始化和列出工具。桌面默认不监听，用户手动开启共享后才在后台构建快照并创建本机端点。应用数据目录中的 `mcp.lock` 保证单一共享窗口，`mcp-v1.json` 只在共享期间发布随机地址和本次凭据。Unix 使用私有临时目录，Windows 命名管道拒绝远程连接。连接名仅作显示，握手通过后仍须用户逐个确认。
 
-会话位于应用数据目录，以库路径哈希隔离；`SessionWriter` 在独立线程按库合并待写快照，串行完成 JSON 编码、刷盘和替换。应用前有持久化屏障，切库前刷新旧库检查点，退出时排空待写；损坏记录不被静默覆盖。凭据和模型配置与会话分开保存。会话不参与笔记云同步；中断任务不自动恢复执行。历史提案重新应用仍须当前正文匹配，不依赖历史授权。
+`Snapshot` 只索引允许的文件。复用原索引的条件是路径和正文完全一致，名称查找、链接和反链在快照内部重建。共享选区时只有选中文字进入索引。编辑器的完整原文留在桌面，用于定位来源与重建提案。原生 PDF 阅读器只传出当前页划选文字。当前内容以外的范围从磁盘读取。
+
+每个连接独占一个 `ToolHost`、来源编号和读取记录。后台任务返回 `Outcome`，工作区核对笔记库代次、共享版本、连接和请求是否仍然有效。客户端只能获得范围内的数据或操作回执。提案全文、原文哈希和选区的绝对位置留在桌面。停止共享或切库会销毁监听器和所有连接。中断的请求不会自动重发。
+
+### 审阅与持久化
+
+`review::State` 与连接生命周期分离。客户端只能提出修改和查询自己提交的状态。提案基线来自共享快照，整篇替换先核实完整读取记录，局部替换要求原文在指定读取片段中唯一。修改选区时由工具层拼回周围原文。窗口持有应用授权，接口不提供接受、拒绝或直接写入操作。
+
+用户接受单篇已打开笔记的修改时，先核对编辑器内容和保存状态，复用可撤销的编辑路径。其余情况使用独占文件操作和 `changes::ChangeSet`。应用前核对所有基线，每篇写入时再次检查，首次失败或停止后返回逐文件 `ApplyReport`。多个文件之间没有原子事务。
+
+审阅记录按库路径哈希存放在应用数据目录的 `reviews/`。独立写入线程按库合并待写快照，串行编码、刷盘、替换。写入笔记文件前必须收到对应检查点的成功回执。重启时未完成的应用标记为中断，损坏记录保留待处理。审阅记录不参与笔记库同步。工具参数和状态语义见 [MCP 使用指南](MCP.md)。

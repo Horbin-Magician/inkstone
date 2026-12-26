@@ -163,7 +163,8 @@ def package(output, signed=False):
             signing.app(stage / "墨砚.app")
     shutil.copy2(ROOT / "LICENSE", stage)
     shutil.copytree(ROOT / "licenses", stage / "licenses")
-    shutil.copy2(ROOT / "docs/GUIDE.md", stage / "GUIDE.md")
+    for guide in ("GUIDE.md", "MCP.md"):
+        shutil.copy2(ROOT / "docs" / guide, stage / guide)
     inventory(stage, version, host)
     verify(stage)
     stem = f"inkstone-{version}-{host}"
