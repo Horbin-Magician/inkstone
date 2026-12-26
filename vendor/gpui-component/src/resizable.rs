@@ -1,15 +1,14 @@
 //! What this design system paints inside a resize handle.
 //!
 //! Base owns the band, the cursor and the drag; everything here is appearance.
-//! A divider rests as the same hairline it has always been. The pointer does
-//! not grow a short pill on that line: the line itself thickens, full length,
-//! and takes the accent — hovered, held, being dragged.
+//! The resting hairline gains a thin accent and a soft glow along its full
+//! length on hover, press and drag.
 
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Axis, ElementId, IntoElement, ParentElement as _, Pixels, Styled as _, Window,
-    deferred, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Axis, BoxShadow, ElementId, IntoElement, ParentElement as _, Pixels,
+    Styled as _, Window, deferred, div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{
     ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState, Transition, transition,
@@ -24,12 +23,8 @@ use crate::theme::ActiveTheme as _;
 /// How thick the hairline is across the seam.
 const HAIRLINE: Pixels = px(1.);
 
-/// How thick the highlight is across the seam while the pointer owns it.
-///
-/// VS Code's sash hover bar is 4px (`--vscode-sash-hover-size`), centered on
-/// the seam. Here that bar is the hairline grown thicker, not a pill riding
-/// on it.
-const SASH_THICKNESS: Pixels = px(4.);
+/// Width of the solid accent at full strength, excluding its glow.
+const SASH_THICKNESS: Pixels = px(2.);
 
 /// Create a [`ResizablePanelGroup`] with horizontal resizing.
 pub fn h_resizable(id: impl Into<ElementId>) -> ResizablePanelGroup {
@@ -54,9 +49,9 @@ pub fn resize_handle_appearance() -> ResizeHandleRenderer {
 fn sash(state: ResizeHandleState) -> (Pixels, f32) {
     match state {
         ResizeHandleState::Idle => (HAIRLINE, 0.),
-        ResizeHandleState::Hovered
-        | ResizeHandleState::Pressed
-        | ResizeHandleState::Dragging => (SASH_THICKNESS, 1.),
+        ResizeHandleState::Hovered | ResizeHandleState::Pressed | ResizeHandleState::Dragging => {
+            (SASH_THICKNESS, 1.)
+        }
     }
 }
 
@@ -101,23 +96,23 @@ pub(crate) fn render_resize_handle(
             _ => line.h(HAIRLINE).w_full().items_start().justify_center(),
         })
         .when(opacity > 0.01, |line| {
+            let accent = cx.theme().primary;
             let bar = div()
                 // `flex_none` keeps the one-pixel line from squashing it.
                 .flex_none()
-                .bg(cx.theme().primary)
+                .bg(accent)
+                .shadow(vec![
+                    BoxShadow::new(px(0.), px(0.), accent.opacity(0.55))
+                        .blur_radius(px(3.))
+                        .spread_radius(px(1.)),
+                ])
                 .opacity(opacity)
                 // Half the overhang, pulled back so the bar straddles the
                 // hairline evenly. It grows out of the line rather than
                 // appearing as a separate pill.
                 .map(|bar| match axis {
-                    Axis::Horizontal => bar
-                        .w(thickness)
-                        .h_full()
-                        .ml((thickness - HAIRLINE) * -0.5),
-                    _ => bar
-                        .h(thickness)
-                        .w_full()
-                        .mt((thickness - HAIRLINE) * -0.5),
+                    Axis::Horizontal => bar.w(thickness).h_full().ml((thickness - HAIRLINE) * -0.5),
+                    _ => bar.h(thickness).w_full().mt((thickness - HAIRLINE) * -0.5),
                 });
             // A hugging handle's hairline is its container's outermost pixel,
             // so the bar's outer half lies past the boundary, where a dock's
