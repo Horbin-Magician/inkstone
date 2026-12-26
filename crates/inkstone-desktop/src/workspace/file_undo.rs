@@ -64,33 +64,6 @@ impl FileHistory {
             .retain(|item| !matches!(item, FileUndo::Restore(entry) if entry.stored == stored));
     }
 
-    pub(super) fn label(&self) -> Option<String> {
-        Some(match self.0.back()? {
-            FileUndo::Relocate {
-                original: None,
-                current,
-                ..
-            } => format!("撤回新建并移入回收站：{}", current.display()),
-            FileUndo::Relocate {
-                original: Some(original),
-                current,
-                ..
-            } => {
-                let action = if original.parent() == current.parent() {
-                    "重命名"
-                } else {
-                    "移动"
-                };
-                format!(
-                    "撤回{action}：{} → {}",
-                    current.display(),
-                    original.display()
-                )
-            }
-            FileUndo::Restore(entry) => format!("撤回删除：{}", entry.original.display()),
-        })
-    }
-
     pub(super) fn complete_undo(&mut self) {
         self.0.pop_back();
     }

@@ -255,24 +255,6 @@ impl Workspace {
                     })),
             )
             .child(div().flex_1().min_w_0())
-            .when(self.ui.left_mode == 0, |bar| {
-                let label = self.file_history.label();
-                let disabled = label.is_none()
-                    || self.file_writes.operation_active()
-                    || self.ui.tree_name.is_some();
-                bar.child(
-                    tool(
-                        "undo-file-operation",
-                        "undo",
-                        label.unwrap_or_else(|| "撤回上一次文件操作".into()),
-                    )
-                    .occlude()
-                    .disabled(disabled)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.undo_file_operation(window, cx)),
-                    ),
-                )
-            })
             .child(self.sidebar_toggle(false, true, cx));
         self.workspace_header(header, true, false)
     }
