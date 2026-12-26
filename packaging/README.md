@@ -9,6 +9,7 @@ python -m unittest discover -s packaging -p "test_*.py"
 ```
 
 输出目录必须不存在。脚本每次先构建 release，再复制当前产物，禁止复用手工指定的旧二进制。
+桌面程序和本地 MCP 适配器必须同目录安装。macOS 将 `inkstone` 和 `inkstone-mcp` 放在 `墨砚.app/Contents/MacOS/`，先签署适配器再签署应用。Windows 将两个 EXE 放在安装目录或便携包根目录，卸载时同时移除。清单验证会检查两个可执行文件是否齐全。
 Windows 需要 MSVC C++ Build Tools、Windows SDK 和 NSIS 3（可通过 `NSIS_MAKENSIS` 指定 makensis.exe）。
 产物为 x64 便携 ZIP、当前用户安装器 EXE；随包附带 x64 Visual C++ 运行库 DLL，无需另装 Visual C++ 运行库。安装器无需管理员权限，卸载保留用户创建的文件及应用数据。
 Windows 程序内嵌多尺寸应用图标；安装器和卸载器使用同一图标。安装时创建当前用户的桌面与开始菜单快捷方式，卸载时移除这两个快捷方式。

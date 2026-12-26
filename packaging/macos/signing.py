@@ -66,9 +66,11 @@ class Signing:
         run("xcrun", "stapler", "validate", staple)
 
     def app(self, app):
-        # The current bundle contains one executable and no nested code bundles.
-        for library in sorted((app / "Contents/MacOS").glob("*.dylib")):
+        # Sign nested code before sealing the outer app.
+        binaries = app / "Contents/MacOS"
+        for library in sorted(binaries.glob("*.dylib")):
             self.sign(library, runtime=True)
+        self.sign(binaries / "inkstone-mcp", runtime=True)
         self.sign(app, runtime=True)
         run("codesign", "--verify", "--deep", "--strict", "--verbose=2", app)
         with tempfile.TemporaryDirectory() as directory:

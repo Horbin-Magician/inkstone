@@ -61,6 +61,7 @@ class InventoryTests(unittest.TestCase):
             app = stage / "墨砚.app/Contents/MacOS/inkstone"
             app.parent.mkdir(parents=True)
             app.write_bytes(b"app fixture")
+            app.with_name("inkstone-mcp").write_bytes(b"stdio fixture")
             (stage / "licenses").mkdir()
             (stage / "licenses/font.txt").write_text("font license")
             (stage / "GUIDE.md").write_text("guide")
@@ -70,6 +71,7 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual({p.name for p in image.iterdir() if not p.name.startswith(".")},
                              {"墨砚.app", "Applications"})
             self.assertEqual((image / "Applications").readlink(), Path("/Applications"))
+            self.assertEqual((image / "墨砚.app/Contents/MacOS/inkstone-mcp").read_bytes(), b"stdio fixture")
             self.assertEqual((image / ".support/licenses/font.txt").read_text(), "font license")
             self.assertFalse((image / ".support/GUIDE.md").exists())
             verify(stage)
@@ -134,6 +136,10 @@ class InventoryTests(unittest.TestCase):
             stage = Path(directory)
             binary = stage / "inkstone.exe"
             binary.write_bytes(b"test binary")
+            inventory(stage, "0.1.0", "x86_64-pc-windows-msvc")
+            with self.assertRaisesRegex(ValueError, "inkstone-mcp"):
+                verify(stage)
+            (stage / "inkstone-mcp.exe").write_bytes(b"stdio fixture")
             inventory(stage, "0.1.0", "x86_64-pc-windows-msvc")
             verify(stage)
             binary.write_bytes(b"tampered")

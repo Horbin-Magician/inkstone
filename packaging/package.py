@@ -60,6 +60,13 @@ def verify(stage, manifest="resources.json"):
     files, symlinks = contents(stage, manifest)
     if files != data["files"] or symlinks != data.get("symlinks", {}):
         raise ValueError("Package inventory mismatch")
+    binaries = {
+        "x86_64-pc-windows-msvc": ("inkstone.exe", "inkstone-mcp.exe"),
+        "aarch64-apple-darwin": ("墨砚.app/Contents/MacOS/inkstone", "墨砚.app/Contents/MacOS/inkstone-mcp"),
+    }
+    for binary in binaries.get(data["target"], ()):
+        if binary not in files:
+            raise ValueError(f"Missing packaged executable: {binary}")
 
 
 def dmg_size_mb(directory):
@@ -140,12 +147,13 @@ def package(output, signed=False):
     stage.mkdir()
     if system == "Windows":
         # ONNX Runtime's prebuilt Windows library requires the dynamic MSVC runtime.
-        run("cargo", "build", "--release", "--locked", "--bin", "inkstone", "--target", host,
-            "--target-dir", ROOT / "target")
+        run("cargo", "build", "--release", "--locked", "-p", "inkstone-desktop", "-p", "inkstone-mcp",
+            "--bin", "inkstone", "--bin", "inkstone-mcp", "--target", host, "--target-dir", ROOT / "target")
         uninstall_include = output / "windows-runtime-uninstall.nsh"
         stage_windows_runtime(stage, uninstall_include)
         run(sys.executable, ROOT / "packaging/pdfium.py", "win-x64", stage)
-        shutil.copy2(ROOT / "target" / host / "release/inkstone.exe", stage)
+        for binary in ("inkstone.exe", "inkstone-mcp.exe"):
+            shutil.copy2(ROOT / "target" / host / "release" / binary, stage)
     else:
         subprocess.run(["bash", str(ROOT / "packaging/macos/bundle.sh"), "--release"],
                        cwd=ROOT, check=True,

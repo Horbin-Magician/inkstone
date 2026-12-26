@@ -1,13 +1,32 @@
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 import unittest
-from unittest.mock import patch, Mock
+from unittest.mock import call, patch, Mock
 
 from macos.signing import Signing, staple_ticket
 
 
 class SigningTests(unittest.TestCase):
+    @patch("macos.signing.run")
+    @patch.object(Signing, "notarize")
+    @patch.object(Signing, "sign")
+    def test_mcp_and_pdfium_are_signed_before_the_app(self, sign, notarize, run):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / "墨砚.app"
+            binaries = app / "Contents/MacOS"
+            binaries.mkdir(parents=True)
+            library, bridge = binaries / "libpdfium.dylib", binaries / "inkstone-mcp"
+            library.touch()
+            bridge.touch()
+            Signing("identity", "profile").app(app)
+            self.assertEqual(sign.call_args_list, [
+                call(library, runtime=True), call(bridge, runtime=True), call(app, runtime=True),
+            ])
+            notarize.assert_called_once()
+            self.assertEqual(notarize.call_args.args[1], app)
+
     @patch.dict(os.environ, {}, clear=True)
     def test_unsigned_is_explicit_and_partial_configuration_fails(self):
         self.assertIsNone(Signing.from_env())
