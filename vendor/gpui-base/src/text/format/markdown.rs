@@ -451,7 +451,7 @@ fn inline_html_mark(name: &str) -> Option<TextMark> {
         "u" => TextMark::default().underline(),
         "s" | "del" | "strike" => TextMark::default().strikethrough(),
         "code" | "kbd" => TextMark::default().code(),
-        "mark" => TextMark::default().highlight(gpui::rgb(0xfef08a).into()),
+        "mark" => TextMark::default().highlight(None),
         _ => return None,
     })
 }

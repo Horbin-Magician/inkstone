@@ -426,11 +426,10 @@ fn parse_paragraph(paragraph: &mut Paragraph, node: &Rc<Node>) {
                 merge_children_with_mark(node, paragraph, Some(TextMark::default().code()));
             }
             local_name!("mark") => {
-                let color = mark_color(&attrs).unwrap_or_else(|| gpui::rgb(0xfef08a).into());
                 merge_children_with_mark(
                     node,
                     paragraph,
-                    Some(TextMark::default().highlight(color)),
+                    Some(TextMark::default().highlight(mark_color(&attrs))),
                 );
             }
             local_name!("a") => {

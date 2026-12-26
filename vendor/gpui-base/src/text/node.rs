@@ -449,6 +449,12 @@ pub struct LinkMark {
     pub title: Option<SharedString>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum MarkBackground {
+    Theme,
+    Color(Hsla),
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct TextMark {
     pub bold: bool,
@@ -456,10 +462,7 @@ pub struct TextMark {
     pub strikethrough: bool,
     pub underline: bool,
     pub code: bool,
-    /// Highlight (`<mark>`) the text with this background color.
-    ///
-    /// `None` means the text is not highlighted.
-    pub highlight: Option<Hsla>,
+    pub highlight: Option<MarkBackground>,
     pub link: Option<LinkMark>,
 }
 
@@ -489,9 +492,9 @@ impl TextMark {
         self
     }
 
-    /// Mark the text as highlighted (`<mark>`) with the given background color.
-    pub fn highlight(mut self, color: Hsla) -> Self {
-        self.highlight = Some(color);
+    /// Leave uncolored marks theme-dependent even in a cached document.
+    pub fn highlight(mut self, color: Option<Hsla>) -> Self {
+        self.highlight = Some(color.map_or(MarkBackground::Theme, MarkBackground::Color));
         self
     }
 
@@ -2136,8 +2139,11 @@ fn mark_highlight(mark: &TextMark, node_cx: &NodeContext, cx: &App) -> InlineHig
         highlight = highlight.highlight(node_cx.style.inline_code_highlight());
         font_family = Some(cx.theme().tokens.typography.mono.clone());
     }
-    if let Some(color) = mark.highlight {
-        highlight.background_color = Some(color);
+    if let Some(background) = mark.highlight {
+        highlight.background_color = Some(match background {
+            MarkBackground::Theme => node_cx.style.mark_background(),
+            MarkBackground::Color(color) => color,
+        });
     }
     InlineHighlight {
         style: highlight,
@@ -4636,6 +4642,30 @@ mod tests {
         }
     }
 
+    #[gpui::test]
+    fn mark_color_tracks_the_style_unless_explicit(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        cx.update(|cx| {
+            let mut context = NodeContext::default();
+            let document = crate::text::format::markdown::parse("a <mark>b</mark>", &mut context)
+                .unwrap();
+            let BlockNode::Paragraph(paragraph) = &document.blocks[0] else {
+                panic!("expected a paragraph");
+            };
+            for color in [gpui::rgba(0xfacc1560), gpui::rgba(0xffbc4638)] {
+                context.style = Arc::new(TextViewStyle::default().with_mark_background(color.into()));
+                let (_, highlights, _) = paragraph.plain_render(&context, cx);
+                assert_eq!(highlights[0].1.style.background_color, Some(color.into()));
+                let explicit = gpui::rgb(0x336699).into();
+                let mark = TextMark::default().highlight(Some(explicit));
+                assert_eq!(
+                    mark_highlight(&mark, &context, cx).style.background_color,
+                    Some(explicit)
+                );
+            }
+        });
+    }
+
     /// Every mark round-trips, including the two Markdown has no plain syntax
     /// for.
     #[test]
@@ -4646,10 +4676,7 @@ mod tests {
         assert_eq!(wrap(TextMark::default().italic()), "*x*");
         assert_eq!(wrap(TextMark::default().code()), "`x`");
         assert_eq!(wrap(TextMark::default().strikethrough()), "~~x~~");
-        assert_eq!(
-            wrap(TextMark::default().highlight(gpui::rgb(0xfef08a).into())),
-            "==x=="
-        );
+        assert_eq!(wrap(TextMark::default().highlight(None)), "==x==");
         // No Markdown syntax for underline, so it keeps the tag it came from.
         assert_eq!(wrap(TextMark::default().underline()), "<u>x</u>");
 

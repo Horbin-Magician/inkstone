@@ -16,6 +16,7 @@ pub struct TextViewStyle {
     muted_foreground: Hsla,
     link: Hsla,
     strong_color: Option<Hsla>,
+    mark_background: Hsla,
     selection: Hsla,
     code_background: Hsla,
     border: Hsla,
@@ -37,6 +38,7 @@ impl PartialEq for TextViewStyle {
             && self.muted_foreground == other.muted_foreground
             && self.link == other.link
             && self.strong_color == other.strong_color
+            && self.mark_background == other.mark_background
             && self.selection == other.selection
             && self.code_background == other.code_background
             && self.border == other.border
@@ -77,6 +79,7 @@ impl TextViewStyle {
             muted_foreground: colors.muted_foreground,
             link: colors.primary,
             strong_color: None,
+            mark_background: gpui::rgb(0xfef08a).into(),
             selection: colors.selection,
             code_background: colors.accent,
             border: colors.border,
@@ -122,6 +125,17 @@ impl TextViewStyle {
     /// Bold spans inherit the surrounding color unless explicitly configured.
     pub fn strong_color(&self) -> Option<Hsla> {
         self.strong_color
+    }
+
+    /// Sets the background of `<mark>` spans without an explicit color.
+    pub fn with_mark_background(mut self, color: Hsla) -> Self {
+        self.mark_background = color;
+        self
+    }
+
+    /// The default highlight background, resolved at render time.
+    pub fn mark_background(&self) -> Hsla {
+        self.mark_background
     }
 
     /// Sets the background painted behind selected text.
